@@ -1,0 +1,129 @@
+import { describe, expect, test } from "bun:test"
+import { category, displayText, fingerprint, generatedFile, indexHunks, parseReport, preparePrompt, sensitiveFile, sortFiles } from "../src/review"
+import type { FileDiff } from "../src/review"
+
+const diff = (file: string, additions = 1, patch = "@@ -1 +1 @@\n-old\n+new"): FileDiff => ({ file, patch, additions, deletions: 1, status: "modified" })
+const step = (...hunks: string[]) => ({ title: "Titel", prose: "Änderung", hunks, importance: "normal", observations: [] })
+
+describe("sortFiles", () => {
+  const files = [diff("docs/readme.md"), diff("src/auth.test.ts"), diff("src/auth.ts", 20), diff("src/types.ts"), diff("package.json"), diff("bun.lock")]
+  test("guided orders contracts before implementation, tests, docs and locks", () => {
+    expect(sortFiles(files, "guided").map((file) => file.file)).toEqual(["src/types.ts", "package.json", "src/auth.ts", "src/auth.test.ts", "docs/readme.md", "bun.lock"])
+  })
+  test("path sorting does not mutate the original", () => {
+    expect(sortFiles(files, "path")[0].file).toBe("bun.lock")
+    expect(files[0].file).toBe("docs/readme.md")
+  })
+  test("impact sorts largest first", () => {
+    expect(sortFiles(files, "impact")[0].file).toBe("src/auth.ts")
+  })
+  test("AI order wins, omitted files are retained", () => {
+    const report = parseReport(JSON.stringify({ overview: "Review", steps: [step("h4"), step("h6")] }), files)
+    const sorted = sortFiles(files, "guided", report)
+    expect(sorted.slice(0, 2).map((file) => file.file)).toEqual(["src/auth.test.ts", "src/types.ts"])
+    expect(sorted).toHaveLength(files.length)
+  })
+  test("categories recognize common file layouts", () => {
+    expect(category("db/migration.sql")).toBe("Datenmodell")
+    expect(category("tests/integration/login.ts")).toBe("Tests")
+    expect(category(".github/workflows/ci.yml")).toBe("Konfiguration")
+  })
+})
+
+describe("model boundary", () => {
+  test("secret file names are excluded", () => {
+    for (const path of [".env", ".env.local", "config/.env.prod", "server.key", "credentials.json", "id_rsa", ".npmrc", "secrets/token.txt"]) expect(sensitiveFile(path)).toBe(true)
+    expect(sensitiveFile("src/environment.ts")).toBe(false)
+    const prepared = preparePrompt([diff(".env", 1, "SECRET_SENTINEL"), diff("src/auth.ts")])
+    expect(prepared.prompt).not.toContain("SECRET_SENTINEL")
+    expect(prepared.excluded).toBe(1)
+  })
+  test("prompt refuses oversized input instead of clipping evidence", () => {
+    expect(() => preparePrompt([diff("a.ts", 1, "x".repeat(100000)), diff("b.ts")], "Deutsch", 1000)).toThrow("zu groß")
+  })
+  test("upstream partial patches stay partial", () => {
+    expect(preparePrompt([{ ...diff("a.ts"), more: true }]).incomplete).toBe(1)
+  })
+  test("zero budget refuses nonempty input", () => {
+    expect(() => preparePrompt([diff("a.ts")], "Deutsch", 0)).toThrow()
+  })
+  test("JSON fences work; invented and duplicate anchors are dropped", () => {
+    const text = "```json\n" + JSON.stringify({ overview: "Review", steps: [step("h1"), step("h1"), step("h999")] }) + "\n```"
+    expect(parseReport(text, [diff("a.ts")]).steps.flatMap((step) => step.hunks.map((hunk) => hunk.file))).toEqual(["a.ts"])
+  })
+  test("invalid and unrelated model responses are rejected", () => {
+    expect(() => parseReport("not json", [])).toThrow()
+    expect(() => parseReport('{"overview":"ok","steps":[{"hunks":["h1"]}]}', [])).toThrow()
+    expect(() => parseReport(JSON.stringify({ overview: "ok", steps: [step("h999")] }), [diff("a.ts")])).toThrow()
+  })
+  test("terminal escapes cannot survive rendering", () => {
+    expect(displayText("\x1b[31mred\x1b[0m\x00\nline")).toBe("red\nline")
+    expect(displayText("\x1b]0;malicious title\x07safe")).toBe("safe")
+    const report = parseReport(JSON.stringify({ overview: "\x1b[31mReview", steps: [step("h1")] }), [diff("a.ts")])
+    expect(report.overview).toBe("Review")
+  })
+})
+
+describe("aspect walkthroughs", () => {
+  test("one aspect can span multiple files, with only original code", () => {
+    const files = [diff("api.ts"), diff("api.test.ts")]
+    const report = parseReport(JSON.stringify({ overview: "API", steps: [step("h1", "h2")] }), files)
+    expect(report.steps).toHaveLength(1)
+    expect(report.steps[0].hunks.map((hunk) => hunk.file)).toEqual(["api.test.ts", "api.ts"])
+    expect(report.steps[0].hunks[0].patch).toBe(files[0].patch)
+  })
+  test("one file can contribute different hunks to different aspects", () => {
+    const files = [diff("a.ts", 2, "@@ -1 +1 @@\n-old\n+new\n@@ -50 +50 @@\n-other\n+changed\n")]
+    const report = parseReport(JSON.stringify({ overview: "API", steps: [step("h2"), step("h1")] }), files)
+    expect(report.steps[0].hunks[0].newStart).toBe(50)
+    expect(report.steps[0].hunks[0].patch).not.toContain("+new")
+  })
+  test("excluded files do not renumber prompt anchors when resolving the response", () => {
+    const files = [diff(".env"), diff("a.ts"), diff("bun.lock"), diff("z.ts")]
+    const prepared = preparePrompt(files)
+    expect(prepared.hunks.map((hunk) => hunk.id)).toEqual(["h2", "h4"])
+    const report = parseReport(JSON.stringify({ overview: "API", steps: [step("h4")] }), prepared.included, prepared.hunks)
+    expect(report.steps[0].hunks[0].file).toBe("z.ts")
+  })
+  test("partial hunks remain visible but never enter model evidence", () => {
+    const files = [diff("a.ts", 1, "@@ -1,5 +1,5 @@\n-old\n+new"), diff("b.ts")]
+    expect(indexHunks(files)[0].complete).toBe(false)
+    expect(preparePrompt(files).hunks.map((hunk) => hunk.file)).toEqual(["b.ts"])
+  })
+  test("zero-line additions, deletions and binary metadata are preserved", () => {
+    const hunks = indexHunks([diff("a.ts", 1, "@@ -0,0 +1 @@\n+new"), diff("b.ts", 0, "@@ -1 +0,0 @@\n-old"), diff("image.png", 0, "Binary files differ")])
+    expect(hunks.every((hunk) => hunk.complete)).toBe(true)
+    expect(hunks).toHaveLength(3)
+  })
+  test("mode and rename changes do not disappear behind code hunks", () => {
+    const hunks = indexHunks([diff("new.ts", 1, "diff --git a/old.ts b/new.ts\nrename from old.ts\nrename to new.ts\nold mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-old\n+new")])
+    expect(hunks).toHaveLength(2)
+    expect(hunks[0].patch).toContain("new mode 100755")
+    expect(hunks[1].patch).toContain("+new")
+  })
+  test("generated-file matcher is conservative", () => {
+    expect(generatedFile("pnpm-lock.yaml")).toBe(true)
+    expect(generatedFile("app.min.js")).toBe(true)
+    expect(generatedFile("src/lock.ts")).toBe(false)
+    expect(generatedFile("src/generator.ts")).toBe(false)
+  })
+  test("observations are bounded and unknown kinds are dropped", () => {
+    const report = parseReport(JSON.stringify({ overview: "API", steps: [{ ...step("h1"), observations: [
+      { kind: "advice", note: "check everything" }, { kind: "cost", note: "dependency" },
+      { kind: "limitation", note: "restriction" }, { kind: "decision", note: "choice" },
+    ] }] }), [diff("a.ts")])
+    expect(report.steps[0].observations.map((entry) => entry.kind)).toEqual(["cost", "limitation"])
+  })
+})
+
+describe("snapshot fingerprint", () => {
+  test("is independent of file ordering", async () => {
+    const files = [diff("a.ts"), diff("b.ts")]
+    expect(await fingerprint(files)).toBe(await fingerprint([...files].reverse()))
+  })
+  test("changes whenever a patch or completeness changes", async () => {
+    const original = await fingerprint([diff("a.ts")])
+    expect(await fingerprint([diff("a.ts", 1, "different")])).not.toBe(original)
+    expect(await fingerprint([{ ...diff("a.ts"), more: true }])).not.toBe(original)
+  })
+})
