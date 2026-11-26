@@ -22,15 +22,9 @@ sbx run --name hunk-review
 Then run `/hunk` inside OpenCode. A model/provider must already be configured for AI
 walkthrough generation; the kit does not add credentials or choose a provider.
 
-Add the mixin to an existing compatible sandbox:
-
-```sh
-sbx kit add my-sandbox \
-  'git+https://github.com/kegesch/opencode-hunk-review.git#ref=main&dir=sandbox/opencode-hunk-review'
-```
-
-**Adding a kit recreates the sandbox container**, retaining kit-owned volumes and workspace
-data. Finish active work before doing this; do not treat it as a live configuration update.
+For v3, select the mixin when creating the sandbox. To change the kit combination, create
+a new sandbox with a different name and preserve any work you need from the old one.
+`sbx kit add` is not supported for existing v3 sandboxes.
 
 `dir=` selects the kit's subdirectory; `ref=` selects the Git revision. Quote the entire
 reference so the shell does not interpret `&`. The `github:owner/repo` shorthand used by
@@ -42,6 +36,26 @@ the full commit SHA containing the kit. The plugin installed by the kit remains 
 the addition of the `sandbox/` directory.
 
 For local kit development, use `--kit ./sandbox/opencode-hunk-review` from this checkout.
+
+## Allow the GitHub source
+
+The default source allowlist permits registry sources, not GitHub. Check your policy first:
+
+```sh
+sbx settings get kit.allowedSources
+```
+
+If it currently contains only `docker.io/` and `dhi.io/`, and you trust this publisher,
+you can explicitly permit GitHub kits from `kegesch` while keeping those entries:
+
+```sh
+sbx settings set kit.allowedSources '["docker.io/","dhi.io/","github.com/kegesch/"]'
+```
+
+This changes your host's trusted kit-source policy. The setting replaces the complete list:
+preserve any other entries you already have. Do not use `"*"`. An administrator-managed
+policy may require an administrator to approve the source instead. The kit cannot grant
+permission to download itself.
 
 ## Validate and distribute
 
