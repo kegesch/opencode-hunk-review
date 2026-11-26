@@ -5,9 +5,9 @@ import { RGBA } from "@opentui/core"
 import type { CodeRenderable, DiffRenderable, SimpleHighlight } from "@opentui/core"
 import { MockTreeSitterClient } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
-import { HunkDiff, displayPatch } from "../src/hunk-diff"
-import { indexHunks } from "../src/review"
-import type { FileDiff } from "../src/review"
+import { HunkDiff, displayPatch } from "../src/features/diff/hunk-diff"
+import { indexHunks } from "../src/features/diff/model"
+import type { FileDiff } from "../src/features/diff/model"
 import { themeFixture } from "./theme-fixture"
 
 const file = (patch: string): FileDiff => ({ file: "example.ts", patch, additions: 1, deletions: 1, status: "modified" })

@@ -1,33 +1,8 @@
 import { z } from "zod"
-
-export type FileDiff = {
-  file: string
-  patch: string
-  additions: number
-  deletions: number
-  status: "added" | "deleted" | "modified"
-  more?: true
-}
-export type SortMode = "guided" | "path" | "impact"
-export type Hunk = {
-  id: string
-  file: string
-  patch: string
-  header: string
-  newStart: number
-  oldStart: number
-  complete: boolean
-}
-export type Observation = { kind: "decision" | "cost" | "limitation" | "asymmetry" | "unproven"; note: string }
-export type WalkthroughStep = {
-  id: string
-  title: string
-  prose: string
-  importance: "critical" | "normal" | "context"
-  observations: Observation[]
-  hunks: Hunk[]
-}
-export type Report = { overview: string; steps: WalkthroughStep[] }
+import { generatedFile, indexHunks, sensitiveFile } from "../diff/model"
+import type { FileDiff, Hunk } from "../diff/model"
+import type { Observation, Report, WalkthroughStep } from "./model"
+import { displayText } from "../../shared/text"
 
 const stepSchema = z.object({
   title: z.string().min(1).max(160),
@@ -40,107 +15,6 @@ const reportSchema = z.object({
   overview: z.string().min(1).max(4000),
   steps: z.array(stepSchema).min(1).max(60),
 })
-
-/** Never pass terminal control sequences from files or model output to the UI. */
-export function displayText(text: string): string {
-  return text.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "")
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
-    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
-}
-
-export function category(path: string): string {
-  if (/(^|\/)(bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(path)) return "Lockfiles"
-  if (/(^|\/)(docs?|README[^/]*)(\/|$)|\.(md|mdx|rst)$/.test(path)) return "Dokumentation"
-  if (/(^|\/)(__tests__|tests?|spec)(\/|$)|\.(test|spec)\.[^/]+$/.test(path)) return "Tests"
-  if (/(^|\/)(types?|schemas?|models?)(\/|\.)|\.(d\.ts|sql|prisma)$/.test(path)) return "Datenmodell"
-  if (/(^|\/)(\.[^/]+|[^/]*config[^/]*|package\.json|Dockerfile[^/]*)(\/|$)|\.(ya?ml|toml)$/.test(path)) return "Konfiguration"
-  return "Implementierung"
-}
-
-const groups = ["Datenmodell", "Konfiguration", "Implementierung", "Tests", "Dokumentation", "Lockfiles"]
-export function hunkImpact(hunk: Hunk): number {
-  if (!hunk.patch.startsWith("@@ ")) return 0
-  return hunk.patch.split("\n").slice(1).filter((line) => line.startsWith("+") || line.startsWith("-")).length
-}
-
-/** Keep thematic groups intact. File order uses each group's first alphabetical
- * path; impact counts only its own changed lines, not entire shared files.
- */
-export function sortSteps(steps: readonly WalkthroughStep[], mode: SortMode): WalkthroughStep[] {
-  if (mode === "guided") return [...steps]
-  const path = (step: WalkthroughStep) => step.hunks.map((hunk) => hunk.file).sort((a, b) => a.localeCompare(b))[0] ?? ""
-  const impact = (step: WalkthroughStep) => step.hunks.reduce((count, hunk) => count + hunkImpact(hunk), 0)
-  return steps.map((step) => ({ ...step, hunks: [...step.hunks].sort((a, b) =>
-    (mode === "impact" ? hunkImpact(b) - hunkImpact(a) : 0) || a.file.localeCompare(b.file) || a.newStart - b.newStart),
-  })).sort((a, b) => (mode === "impact" ? impact(b) - impact(a) : 0) || path(a).localeCompare(path(b)))
-}
-
-export function sortFiles(files: readonly FileDiff[], mode: SortMode, report?: Report): FileDiff[] {
-  const rank = new Map<string, number>()
-  for (const hunk of report?.steps.flatMap((step) => step.hunks) ?? []) {
-    if (!rank.has(hunk.file)) rank.set(hunk.file, rank.size)
-  }
-  return [...files].sort((a, b) => {
-    const path = a.file.localeCompare(b.file)
-    if (mode === "path") return path
-    if (mode === "impact") return (b.additions + b.deletions) - (a.additions + a.deletions) || path
-    if (report) {
-      const result = (rank.get(a.file) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.file) ?? Number.MAX_SAFE_INTEGER)
-      if (result) return result
-    }
-    return groups.indexOf(category(a.file)) - groups.indexOf(category(b.file)) || path
-  })
-}
-
-/** Conservative defaults; these files remain visible, but are never sent to a model. */
-export function sensitiveFile(path: string): boolean {
-  return /(^|\/)(\.env(?:\.[^/]*)?|\.npmrc|\.netrc|\.pypirc|credentials(?:\.[^/]*)?|secrets?(?:\.[^/]*)?|id_(rsa|ed25519|ecdsa)(?:\.pub)?)(\/|$)/i.test(path)
-    || /\.(pem|key|p12|pfx|keystore)$/i.test(path)
-}
-
-export async function fingerprint(files: readonly FileDiff[]): Promise<string> {
-  const content = JSON.stringify([...files].sort((a, b) => a.file.localeCompare(b.file)))
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content))
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("")
-}
-
-/** Aliases are request-local. The report resolves them to these exact patches;
- * every snapshot/comparison change invalidates the complete report.
- */
-export function indexHunks(files: readonly FileDiff[]): Hunk[] {
-  const hunks: Hunk[] = []
-  for (const file of sortFiles(files, "path")) {
-    const lines = file.patch.replace(/\r\n/g, "\n").split("\n")
-    const starts = lines.flatMap((line, index) => /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/.test(line) ? [index] : [])
-    if (!starts.length) {
-      if (file.patch.trim()) hunks.push({ id: `h${hunks.length + 1}`, file: file.file, patch: file.patch,
-        header: "Datei-Metadaten / Binärdiff", oldStart: 0, newStart: 0, complete: !file.more })
-      continue
-    }
-    const metadata = lines.slice(0, starts[0])
-    if (metadata.some((line) => /^(?:old mode |new mode |new file mode |deleted file mode |rename (?:from|to) |copy (?:from|to) )/.test(line))) {
-      hunks.push({ id: `h${hunks.length + 1}`, file: file.file, patch: metadata.join("\n"),
-        header: "Datei-Metadaten", oldStart: 0, newStart: 0, complete: !file.more })
-    }
-    for (const [i, start] of starts.entries()) {
-      const header = lines[start]
-      const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(header)!
-      const body = lines.slice(start + 1, starts[i + 1] ?? lines.length)
-      if (body.at(-1) === "") body.pop()
-      const oldCount = body.filter((line) => line.startsWith(" ") || line.startsWith("-")).length
-      const newCount = body.filter((line) => line.startsWith(" ") || line.startsWith("+")).length
-      hunks.push({ id: `h${hunks.length + 1}`, file: file.file, header,
-        oldStart: Number(match[1]), newStart: Number(match[3]), patch: [header, ...body].join("\n"),
-        complete: oldCount === Number(match[2] ?? 1) && newCount === Number(match[4] ?? 1) })
-    }
-  }
-  return hunks
-}
-
-export function generatedFile(path: string): boolean {
-  return /(^|\/)(bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(path)
-    || /\.(min\.(js|css)|snap)$/.test(path)
-}
 
 export function walkthroughPrompt(digest: string, language: string, hunkCount: number, synthesis = false): string {
   const target = Math.max(1, Math.min(30, Math.ceil(hunkCount / 2.5)))

@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - run: bun run check:release "$RELEASE_TAG"
+      - run: git show-ref --verify "refs/tags/$RELEASE_TAG"
+      - run: bun run check
+      - run: npm pack --ignore-scripts
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum *.tgz > SHA256SUMS
+          cat > release-notes.md <<EOF
+          Install in OpenCode V2.4.1:
+
+          \`opencode plugin add github:kegesch/opencode-hunk-review#$RELEASE_TAG\`
+
+          Then run \`/hunk\` in a Git project. No npm login or manual dependency installation required.
+
+          See CHANGELOG.md for changes and README.md for privacy and MVP limitations.
+          EOF
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" *.tgz SHA256SUMS --clobber
+          else
+            gh release create "$RELEASE_TAG" *.tgz SHA256SUMS --verify-tag --title "$RELEASE_TAG" --notes-file release-notes.md
+          fi

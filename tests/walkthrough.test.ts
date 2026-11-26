@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
-import { preparePrompt } from "../src/review"
-import type { FileDiff, Report } from "../src/review"
-import { combineReports, generateWalkthrough } from "../src/walkthrough"
+import { preparePrompt } from "../src/features/walkthrough/analysis"
+import type { FileDiff } from "../src/features/diff/model"
+import type { Report } from "../src/features/walkthrough/model"
+import { combineReports, generateWalkthrough } from "../src/features/walkthrough/walkthrough"
 
 const file = (name: string, size = 1500): FileDiff => ({ file: name, patch: `@@ -1 +1 @@\n-old\n+${"x".repeat(size)}`, additions: 1, deletions: 1, status: "modified" })
 const data = (prompt: string): { id?: string; hunks?: string[]; patch?: string; part?: number }[] => JSON.parse(prompt.split("<diff-data>\n")[1].split("\n</diff-data>")[0])

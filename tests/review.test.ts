@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { category, displayText, fingerprint, generatedFile, indexHunks, parseReport, preparePrompt, sensitiveFile, sortFiles, sortSteps } from "../src/review"
-import type { FileDiff, WalkthroughStep } from "../src/review"
+import { category, fingerprint, generatedFile, indexHunks, sensitiveFile } from "../src/features/diff/model"
+import type { FileDiff } from "../src/features/diff/model"
+import { parseReport, preparePrompt } from "../src/features/walkthrough/analysis"
+import type { WalkthroughStep } from "../src/features/walkthrough/model"
+import { sortFiles, sortSteps } from "../src/features/review/ordering"
+import { displayText } from "../src/shared/text"
 
 const diff = (file: string, additions = 1, patch = "@@ -1 +1 @@\n-old\n+new"): FileDiff => ({ file, patch, additions, deletions: 1, status: "modified" })
 const step = (...hunks: string[]) => ({ title: "Titel", prose: "Änderung", hunks, importance: "normal", observations: [] })

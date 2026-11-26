@@ -1,6 +1,8 @@
-# OpenCode Guided Review — Terminal-MVP
+# OpenCode Hunk Review — Terminal-MVP
 
-TUI-only Plugin für **OpenCode V2.4.1**. Ergänzt den eingebauten Diff-Viewer um eine **separate** `/review`-Ansicht; verändert den eingebauten Viewer nicht.
+[![CI](https://github.com/kegesch/opencode-hunk-review/actions/workflows/ci.yml/badge.svg)](https://github.com/kegesch/opencode-hunk-review/actions/workflows/ci.yml)
+
+TUI-only Plugin für **OpenCode V2.4.1**. Ergänzt den eingebauten Diff-Viewer um eine **separate** `/hunk`-Ansicht; verändert den eingebauten Viewer nicht.
 
 ## Funktionen
 
@@ -23,7 +25,23 @@ TUI-only Plugin für **OpenCode V2.4.1**. Ergänzt den eingebauten Diff-Viewer u
 - Abbrechen beim Schließen/Refresh; Überprüfung des Änderungsstands nach der Generierung.
 - Sortierpräferenz bleibt gespeichert; Diffs und Summaries bleiben nur im Panel-Speicher.
 
-## Laden
+## Installation
+
+Für **OpenCode V2.4.1** direkt aus dem versionierten GitHub-Release installieren:
+
+```sh
+opencode plugin add github:kegesch/opencode-hunk-review#v0.1.0
+```
+
+Danach in einem Git-Projekt `/hunk` ausführen. OpenCode installiert die Dependencies und erkennt
+den TUI-only Einstieg; kein Checkout, manueller Build oder npm-Login nötig. Konfiguration wird live
+geladen; bei Bedarf `/reload` verwenden.
+
+Releases: [GitHub](https://github.com/kegesch/opencode-hunk-review/releases).
+Das Paket heißt `opencode-hunk-review`; die interne Plugin-ID bleibt `guided-review`, damit bestehende
+Präferenzen erhalten bleiben. Das MVP ist derzeit **nicht auf npm veröffentlicht**.
+
+### Lokale Entwicklung
 
 In `~/.config/opencode/cli.json` den **absoluten Plugin-Pfad** zur bestehenden `plugins`-Liste hinzufügen, ohne andere Einstellungen zu ersetzen:
 
@@ -41,11 +59,11 @@ Alternativ temporär, ohne Konfigurationsdateien zu ändern:
 OPENCODE_CLI_CONFIG_CONTENT='{"plugins":["/home/jonas/Work/opencode-guided-review"]}' opencode
 ```
 
-Die Dependencies sind hier bereits installiert. Nach einem Kopieren auf einen anderen Rechner im Plugin-Verzeichnis `bun install --frozen-lockfile` ausführen und den Pfad anpassen. Die TUI wird aus TypeScript/TSX durch OpenCode geladen; kein separater Build nötig.
+Im lokalen Checkout zuerst `bun install --frozen-lockfile` mit **Bun 1.4.5** ausführen und den Pfad anpassen. Die TUI wird aus TypeScript/TSX durch OpenCode geladen; kein separater Build nötig. Die Pfade oben sind Beispiele, nicht portable Installationspfade.
 
 ## Bedienung
 
-OpenCode in einem Git-/VCS-Projekt starten und `/review` ausführen. Alternativ in der Command Palette **Guided Review öffnen** auswählen. Eine Session ist nicht erforderlich: Ohne Session öffnet sich eine eigene Fullscreen-Seite, mit Session das Review-Panel.
+OpenCode in einem Git-/VCS-Projekt starten und `/hunk` ausführen. Alternativ in der Command Palette **Guided Review öffnen** auswählen. Eine Session ist nicht erforderlich: Ohne Session öffnet sich eine eigene Fullscreen-Seite, mit Session das Review-Panel.
 
 | Taste | Aktion |
 |---|---|
@@ -120,20 +138,25 @@ Vor jedem KI-Aufruf wird angezeigt, an welchen Provider/Modell die ausgewählten
 
 ```sh
 bun install --frozen-lockfile
-bun run typecheck
-bun test
+bun run check
 ```
 
-Dateien:
+Feature-orientierte Architektur:
 
-- `src/tui.tsx`: Panel, Keybindings, OpenCode-Client-Aufrufe, Request-Lifecycle.
-- `src/stream.tsx`: Scrollbarer Walkthrough, aufklappbare Code-Stellen, Rest-Diffs, Gelesen-Fortschritt.
-- `src/appearance.ts`: Semantische OpenCode-Themefarben für Karten, Status, Texte und Diffs.
-- `src/hunk-diff.tsx`: Native Unified-Diffs mit Syntaxfarben, Zeilennummern und gültiger begrenzter Anzeige.
-- `src/spinner.tsx`: Animierter Laufstatus mit Phase, Laufzeit und Timer-Bereinigung.
-- `src/generate.ts`: Projektbezogene Generierung und Bereinigung der temporären Session.
-- `src/walkthrough.ts`: Mehrteilige Analyse, begrenzte hierarchische Zusammenführung und verlustfreier Fallback auf Teilanalysen.
-- `src/review.ts`: Hunk-Index, thematischer Prompt, Sortierung, Budget, Secret-Dateifilter, JSON-/Ankervalidierung, Snapshot-Hash.
+- `src/tui.tsx`: Schlanker Plugin-Einstieg mit Route, Panel und `/hunk`-Registrierung.
+- `src/features/diff/`: Original-Diffs, Hunk-Index, Snapshot-Hash, Dateifilter und native Diff-Anzeige.
+- `src/features/walkthrough/`: Report-Modell, Prompt-/Budgetplanung, Ankervalidierung, Mehrteilanalyse und temporäre Projekt-Session.
+- `src/features/review/`: Review-Ansicht, Vergleichsauswahl, Request-Lifecycle, Sortierung und Lesestream.
+- `src/shared/`: Terminal-Textbereinigung, Themefarben und Laufstatus.
+- `scripts/check-architecture.ts`: Verbotene Slice-Abhängigkeiten und Importzyklen verhindern.
+- `scripts/check-package.ts`: Tarball packen, isoliert installieren und exportiertes Plugin mit `/hunk` laden.
+
+`bun run check` führt Typecheck, Architekturprüfung, Tests und Paket-Smoke-Test aus.
+Die Paketprüfung benötigt npm und Registry-Zugriff; die übrigen Tests rufen keinen Modellprovider auf.
+CI prüft Linux und macOS. Windows ist nicht Teil der getesteten MVP-Plattformen.
+
+Tests:
+
 - `tests/review.test.ts`: Tests der Review-Logik.
 - `tests/walkthrough.test.ts`: Request-Budgets, verlustfreie Hunk-Aufteilung, globale/hierarchische Zusammenführung, Fallback und Abbruch der Request-Kette.
 - `tests/tui.test.tsx`: Echter OpenTUI-Test-Renderer mit gemocktem OpenCode-Client; prüft Anzeige, Navigation, Sortierung, Base/Umfang, sessionlose Route, Default-Modell, Generierung, veraltete Ergebnisse und Abbruch.
@@ -142,5 +165,8 @@ Dateien:
 - `tests/spinner.test.tsx`: Animation, Phasenwechsel und Entfernen des Laufstatus beim Abschluss.
 
 Die Tests rufen keinen Modellprovider auf. Die tatsächliche KI-Qualität und das Laden im laufenden OpenCode müssen zusätzlich interaktiv geprüft werden.
+
+Details: [Architektur](./docs/architecture.md), [Release-Prozess](./docs/releasing.md), [Changelog](./CHANGELOG.md).
+Lizenz: `UNLICENSED`; es wurde keine offene Lizenz ohne Entscheidung des Autors hinzugefügt.
 
 API-Referenzen: [TUI-Plugins](https://opencode.ai/docs/build/plugins/cli), [OpenCode-Client](https://opencode.ai/docs/build/client). Recherche und Unterschiede zu OpenChamber: [docs/openchamber-research.md](./docs/openchamber-research.md).

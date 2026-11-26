@@ -1,5 +1,7 @@
-import { packRecords, parseReport, walkthroughPrompt } from "./review"
-import type { preparePrompt, Hunk, Report, WalkthroughStep } from "./review"
+import { packRecords, parseReport, walkthroughPrompt } from "./analysis"
+import type { preparePrompt } from "./analysis"
+import type { Hunk } from "../diff/model"
+import type { Report, WalkthroughStep } from "./model"
 
 type Prepared = ReturnType<typeof preparePrompt>
 type Generate = (prompt: string) => Promise<{ text: string }>

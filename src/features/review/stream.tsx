@@ -2,10 +2,14 @@ import { usePlugin } from "@opencode/plugin/tui"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { TextAttributes } from "@opentui/core"
 import { Index, Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
-import { category, displayText, generatedFile, indexHunks, sensitiveFile, sortFiles, sortSteps } from "./review"
-import type { FileDiff, Hunk, Observation, Report, SortMode, WalkthroughStep } from "./review"
-import { reviewColors } from "./appearance"
-import { HunkDiff, HUNK_DISPLAY_LINES } from "./hunk-diff"
+import { category, generatedFile, indexHunks, sensitiveFile } from "../diff/model"
+import type { FileDiff, Hunk } from "../diff/model"
+import { sortFiles, sortSteps } from "./ordering"
+import type { SortMode } from "./ordering"
+import type { Observation, Report, WalkthroughStep } from "../walkthrough/model"
+import { displayText } from "../../shared/text"
+import { reviewColors } from "../../shared/ui/appearance"
+import { HunkDiff, HUNK_DISPLAY_LINES } from "../diff/hunk-diff"
 
 const observationLabels: Record<Observation["kind"], string> = {
   decision: "Entscheidung", cost: "Aufwand", limitation: "Einschränkung", asymmetry: "Unterschied zwischen Pfaden", unproven: "Nicht belegt",

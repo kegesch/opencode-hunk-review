@@ -9,6 +9,7 @@ import { themeFixture } from "./theme-fixture"
 test("TUI renders diffs, navigates, sorts and generates a validated walkthrough", async () => {
   const slots = new Map<string, (input: unknown) => unknown>()
   const commands = new Map<string, () => unknown>()
+  const slashCommands = new Map<string, string>()
   const routes = new Map<string, () => unknown>()
   const navigations: unknown[] = []
   const diffInputs: { mode: string; base?: string; location?: { directory?: string } }[] = []
@@ -48,8 +49,11 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
         }]
       },
     },
-    keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
-      for (const command of factory().commands) commands.set(command.id, command.run)
+    keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown; slash?: { name: string } }[] }) => {
+      for (const command of factory().commands) {
+        commands.set(command.id, command.run)
+        if (command.slash) slashCommands.set(command.slash.name, command.id)
+      }
     } },
     client: {
       model: { default: async () => { fallbackModelCalls++; return { data: { providerID: "fixture", id: "default-model" } } } },
@@ -112,6 +116,8 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     await view.waitForFrame((frame) => frame.includes("Rohdiff"))
     expect(view.captureCharFrame()).toContain("src/types.ts")
     expect(commands.has("guided-review.open")).toBe(true)
+    expect(slashCommands.get("hunk")).toBe("guided-review.open")
+    expect(slashCommands.has("review")).toBe(false)
     commands.get("guided-review.next")?.()
     await view.flush()
     await commands.get("guided-review.sort")?.()

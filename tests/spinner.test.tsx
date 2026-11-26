@@ -3,7 +3,7 @@ import { PluginContextProvider } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import { testRender } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
-import { RunningStatus } from "../src/spinner"
+import { RunningStatus } from "../src/shared/ui/spinner"
 import { themeFixture } from "./theme-fixture"
 
 test("running status animates, updates its phase and disappears at completion", async () => {

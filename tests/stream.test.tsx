@@ -5,9 +5,11 @@ import type { BoxRenderable, DiffRenderable, ScrollBoxRenderable } from "@opentu
 import { RGBA, TextAttributes } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
-import { indexHunks } from "../src/review"
-import type { FileDiff, Report, SortMode, WalkthroughStep } from "../src/review"
-import { ReviewStream } from "../src/stream"
+import { indexHunks } from "../src/features/diff/model"
+import type { FileDiff } from "../src/features/diff/model"
+import type { Report, WalkthroughStep } from "../src/features/walkthrough/model"
+import type { SortMode } from "../src/features/review/ordering"
+import { ReviewStream } from "../src/features/review/stream"
 import { themeFixture } from "./theme-fixture"
 
 test("appending analyses preserves scroll, active step, expanded code and read state", async () => {

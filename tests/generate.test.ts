@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { OpenCodeClient } from "@opencode/client"
-import { generateInProject } from "../src/generate"
+import { generateInProject } from "../src/features/walkthrough/generate"
 
 function harness() {
   const created: unknown[] = []

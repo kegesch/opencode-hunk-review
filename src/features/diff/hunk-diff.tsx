@@ -3,9 +3,9 @@ import { SyntaxStyle, pathToFiletype } from "@opentui/core"
 import type { DiffRenderable, StyleDefinitionInput, TreeSitterClient } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { createMemo, onCleanup } from "solid-js"
-import type { Hunk } from "./review"
-import { displayText } from "./review"
-import { reviewColors } from "./appearance"
+import type { Hunk } from "./model"
+import { displayText } from "../../shared/text"
+import { reviewColors } from "../../shared/ui/appearance"
 
 declare module "@opentui/solid" {
   interface OpenTUIComponents { diff: typeof DiffRenderable }
