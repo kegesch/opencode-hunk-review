@@ -41,6 +41,20 @@ Releases: [GitHub](https://github.com/kegesch/opencode-hunk-review/releases).
 Das Paket heißt `opencode-hunk-review`; die interne Plugin-ID bleibt `guided-review`, damit bestehende
 Präferenzen erhalten bleiben. Das MVP ist derzeit **nicht auf npm veröffentlicht**.
 
+### Docker Sandboxes / sbx Kit v3
+
+Das Mixin in `sandbox/opencode-hunk-review` benötigt den `opencode`-Workload und installiert
+das gepinnte Plugin-Release als Sandbox-Agent. Kein lokaler Checkout des Kits nötig:
+
+```sh
+sbx create --name hunk-review opencode /path/to/project \
+  --kit 'git+https://github.com/kegesch/opencode-hunk-review.git#ref=main&dir=sandbox/opencode-hunk-review'
+sbx run --name hunk-review
+```
+
+Voraussetzung: sbx ≥ 0.45 und ein v3 OpenCode-Workload mit OpenCode V2.4.1.
+Details zu Validierung, OCI-Veröffentlichung und bestehenden Sandboxes: [sbx Kit](./docs/sandbox-kit.md).
+
 ### Lokale Entwicklung
 
 In `~/.config/opencode/cli.json` den **absoluten Plugin-Pfad** zur bestehenden `plugins`-Liste hinzufügen, ohne andere Einstellungen zu ersetzen:
