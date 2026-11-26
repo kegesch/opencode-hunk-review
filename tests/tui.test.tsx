@@ -113,7 +113,8 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     </PluginContextProvider>
   ), { width: 120, height: 40 })
   try {
-    await view.waitForFrame((frame) => frame.includes("Rohdiff"))
+    // The raw-diff heading appears before async diff loading has completed.
+    await view.waitForFrame((frame) => frame.includes("src/types.ts") && !frame.includes("Diffs werden geladen"))
     expect(view.captureCharFrame()).toContain("src/types.ts")
     expect(commands.has("guided-review.open")).toBe(true)
     expect(slashCommands.get("hunk")).toBe("guided-review.open")
@@ -204,7 +205,7 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     <PluginContextProvider value={ctx}>{routes.get("review")?.() as never}</PluginContextProvider>
   ), { width: 120, height: 40 })
   try {
-    await standalone.waitForFrame((frame) => frame.includes("Rohdiff"))
+    await standalone.waitForFrame((frame) => frame.includes("src/types.ts") && !frame.includes("Diffs werden geladen"))
     expect(diffInputs.at(-1)).toMatchObject({ mode: "working", location: { directory: "/fixture" } })
     await commands.get("guided-review.generate")?.()
     await standalone.waitForFrame((frame) => frame.includes("Token-Erneuerung erklärt"))
