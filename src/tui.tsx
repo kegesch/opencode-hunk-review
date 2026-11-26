@@ -1,10 +1,14 @@
 import { Plugin, usePlugin } from "@opencode/plugin/tui"
 import type { PanelInput } from "@opencode/plugin/tui/context"
 import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js"
-import { displayText, fingerprint, parseReport, preparePrompt } from "./review"
+import { displayText, fingerprint, preparePrompt } from "./review"
 import type { FileDiff, Report, SortMode } from "./review"
 import { generateInProject } from "./generate"
 import { ReviewStream } from "./stream"
+import { generateWalkthrough } from "./walkthrough"
+import { TextAttributes } from "@opentui/core"
+import { reviewColors } from "./appearance"
+import { RunningStatus } from "./spinner"
 
 const PANEL = "guided-review.walkthrough"
 const sortLabels = { guided: "Lesereihenfolge", path: "Dateipfad", impact: "Änderungsumfang" }
@@ -17,10 +21,14 @@ const modeLabels: Record<DiffMode, string> = {
 
 function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   const ctx = usePlugin()
+  const colors = () => reviewColors(ctx.theme)
   const [prefs, savePrefs] = ctx.storage.store<{ sort: SortMode }>("preferences", { initial: { sort: "guided" } })
   const [files, setFiles] = createSignal<FileDiff[]>([])
   const [report, setReport] = createSignal<Report>()
+  const [provisional, setProvisional] = createSignal(false)
+  const [reviewRevision, setReviewRevision] = createSignal(0)
   const [busy, setBusy] = createSignal(false)
+  const [progress, setProgress] = createSignal("")
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal("")
   const [notice, setNotice] = createSignal("")
@@ -44,7 +52,13 @@ function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   async function refresh() {
     loadController?.abort()
     generationController?.abort()
+    if (provisional()) {
+      setReport(undefined)
+      setProvisional(false)
+      setNotice("Generierung abgebrochen. Vorläufige Teilanalysen wurden verworfen.")
+    }
     setBusy(false)
+    setProgress("")
     const controller = loadController = new AbortController()
     setLoading(true)
     setError("")
@@ -78,6 +92,7 @@ function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
     }
     if (!prepared.hunks.length) { setError("Keine vollständigen, geeigneten Code-Stellen für die KI-Generierung vorhanden."); return }
     setBusy(true)
+    setProgress("Modell und Generierungsplan vorbereiten …")
     const controller = generationController = new AbortController()
     try {
       let model = ctx.ui.model.current()
@@ -89,18 +104,30 @@ function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
       if (!model) throw new Error("Kein Modell verfügbar. Bitte ein Default-Modell in OpenCode konfigurieren.")
       const confirmed = await ctx.ui.dialog.confirm({
         title: "KI-Walkthrough generieren?",
-        message: `${prepared.hunks.length} Code-Stellen aus ${prepared.included.length} Dateien werden an ${model.providerID}/${model.modelID} gesendet. Das verursacht Modellkosten. Eine temporäre Projekt-Session wird erstellt und anschließend gelöscht; keine bestehende Chat-Historie wird übertragen. Konfigurierte Projekt-/Agent-Anweisungen können mitgesendet werden. ${prepared.excluded} Dateien ausgeschlossen, ${prepared.incomplete} Datei-Diffs unvollständig. Bekannte Secret-Dateinamen sind ausgeschlossen; Secrets in anderen Dateien werden nicht automatisch erkannt.`,
+        message: `${prepared.hunks.length} Code-Stellen aus ${prepared.included.length} Dateien werden an ${model.providerID}/${model.modelID} gesendet. ${prepared.batches.length} Code-Analyse-Request(s)${prepared.batches.length > 1 ? " plus zusätzliche Zusammenführungs-Requests (bis zu 3 Ebenen)" : ""}, nacheinander. ${prepared.splitHunks} große Hunks werden verlustfrei in Teilstücke aufgeteilt. Jeder Request verursacht Modellkosten und nutzt eine temporäre Projekt-Session, die anschließend gelöscht wird; keine bestehende Chat-Historie wird übertragen. Konfigurierte Projekt-/Agent-Anweisungen können mitgesendet werden. ${prepared.excluded} Dateien ausgeschlossen, ${prepared.incomplete} Datei-Diffs unvollständig. Bekannte Secret-Dateinamen sind ausgeschlossen; Secrets in anderen Dateien werden nicht automatisch erkannt.`,
         label: { confirm: "Generieren", cancel: "Abbrechen" },
       })
       if (!confirmed || controller.signal.aborted || disposed) return
       setError("")
       const directory = location().directory
       if (!directory) throw new Error("Kein Projektverzeichnis für die Generierung verfügbar.")
-      const response = await generateInProject(ctx.client, directory,
-        { providerID: model.providerID, id: model.modelID, variant: model.variant },
-        prepared.prompt, controller.signal)
-      const nextReport = parseReport(response.text, prepared.included, prepared.hunks)
-      // Re-read the worktree: never show a completed summary against a newer diff.
+      const chosenModel = { providerID: model.providerID, id: model.modelID, variant: model.variant }
+      setReport(undefined)
+      setNotice("")
+      setReviewRevision((value) => value + 1)
+      const result = await generateWalkthrough(prepared,
+        (prompt) => generateInProject(ctx.client, directory, chosenModel, prompt, controller.signal),
+        controller.signal, (message) => {
+          if (!controller.signal.aborted && !disposed) setProgress(displayText(message).slice(0, 500))
+        }, (partialReport) => {
+          if (controller.signal.aborted || disposed || generationController !== controller
+            || props.panel?.sessionID !== initialSession) return
+          setProvisional(true)
+          setReport(partialReport)
+        })
+      const nextReport = result.report
+      setProgress("Änderungsstand prüfen …")
+      // Partial analyses refer to the loaded snapshot. Validate it before finalizing.
       const current = await readDiffs(controller.signal)
       const hash = await fingerprint(current)
       if (controller.signal.aborted || disposed || props.panel?.sessionID !== initialSession) return
@@ -108,15 +135,27 @@ function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
         setFiles(current)
         setSnapshot(hash)
         setReport(undefined)
+        setProvisional(false)
         setNotice("Dateien haben sich während der Generierung geändert. Bitte erneut generieren.")
         return
       }
       setReport(nextReport)
-      setNotice(`KI-Walkthrough · ${nextReport.steps.length} Aspekte · ${nextReport.steps.reduce((count, step) => count + step.hunks.length, 0)}/${prepared.hunks.length} gesendete Code-Stellen erklärt`)
+      setProvisional(false)
+      setNotice(`${result.combined ? "KI-Walkthrough" : "Teilanalysen ohne gemeinsame KI-Zusammenführung"} · ${result.requests} Requests · ${nextReport.steps.length} Aspekte · ${nextReport.steps.reduce((count, step) => count + step.hunks.length, 0)}/${prepared.hunks.length} gesendete Code-Stellen erklärt`)
     } catch (cause) {
-      if (!controller.signal.aborted && !disposed) setError(errorMessage(cause))
+      if (!controller.signal.aborted && !disposed) {
+        if (provisional()) {
+          setReport(undefined)
+          setProvisional(false)
+          setNotice("Generierung fehlgeschlagen. Vorläufige Teilanalysen wurden verworfen.")
+        }
+        setError(errorMessage(cause))
+      }
     } finally {
-      if (generationController === controller && !disposed) setBusy(false)
+      if (generationController === controller && !disposed) {
+        setBusy(false)
+        setProgress("")
+      }
     }
   }
 
@@ -220,19 +259,24 @@ function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   }))
 
   return (
-    <box flexDirection="column" flexGrow={1} padding={1} onMouseDown={() => props.panel?.focus()}>
-      <box flexDirection="column" flexShrink={0}>
-        <text height={1} fg={ctx.theme.text.base} content={`Guided Review · ${files().length} Dateien · ${sortLabels[prefs.sort]}`} />
-        <text fg={ctx.theme.text.base}>↑↓ Scrollen · n/p Aspekt · Enter Code · e Alles aufklappen · Leertaste Gelesen</text>
-        <text fg={ctx.theme.text.base}>g Walkthrough · r Aktualisieren · d Umfang · b Base · s Rohdiff-Sortierung · Esc Zurück</text>
-        <Show when={props.panel}><text>f Fullscreen / Seitenpanel</text></Show>
-        <text content={`${modeLabels[mode()]}${mode() === "working" ? " inkl. untracked" : ` · Base: ${displayText(base() ?? "Repository automatisch")}`} · r neu laden`} />
-        <Show when={loading()}><text>Diffs werden geladen …</text></Show>
-        <Show when={busy()}><text>KI-Walkthrough wird vorbereitet / generiert …</text></Show>
-        <Show when={error()}><text fg="red">{error()}</text></Show>
-        <Show when={notice()}><text>{notice()}</text></Show>
+    <box flexDirection="column" flexGrow={1} minHeight={0} padding={1} backgroundColor={colors().background} onMouseDown={() => props.panel?.focus()}>
+      <box flexDirection="column" flexShrink={0} marginBottom={1} paddingX={2}
+        backgroundColor={colors().card} border={["left"]} borderColor={colors().accent}>
+        <text fg={colors().accent} attributes={TextAttributes.BOLD}
+          content={`Guided Review · ${files().length} Dateien · ${sortLabels[prefs.sort]}`} />
+        <text fg={colors().muted} content={`${modeLabels[mode()]}${mode() === "working" ? " inkl. untracked" : ` · Base: ${displayText(base() ?? "Repository automatisch")}`} · r neu laden`} />
+        <Show when={loading()}><RunningStatus label="Diffs werden geladen …" /></Show>
+        <Show when={busy()}><RunningStatus label="KI-Walkthrough läuft" message={progress()} /></Show>
+        <Show when={provisional()}><text fg={colors().warning} bg={colors().warningBackground}>Vorläufige Teilanalysen · weitere Ergebnisse folgen; Diff-Stand wird am Ende geprüft.</text></Show>
+        <Show when={error()}><text fg={colors().error} bg={colors().errorBackground}>{error()}</text></Show>
+        <Show when={notice()}><text fg={colors().info} bg={colors().infoBackground}>{notice()}</text></Show>
       </box>
-      <ReviewStream files={files()} report={report()} sort={prefs.sort} snapshot={snapshot()} />
+      <ReviewStream files={files()} report={report()} sort={prefs.sort} snapshot={snapshot()} reviewRevision={reviewRevision()} />
+      <box flexDirection="column" flexShrink={0} marginTop={1} paddingX={1} backgroundColor={colors().card}>
+        <text fg={colors().muted}><b>↑↓</b> Scrollen · <b>n/p</b> Aspekt · <b>Enter</b> Code · <b>e</b> Alles aufklappen · <b>Leertaste</b> Gelesen</text>
+        <text fg={colors().muted}><b>g</b> Walkthrough · <b>r</b> Aktualisieren · <b>d</b> Umfang · <b>b</b> Base · <b>s</b> Sortierung · <b>Esc</b> Zurück</text>
+        <Show when={props.panel}><text fg={colors().muted}>f Fullscreen / Seitenpanel</text></Show>
+      </box>
     </box>
   )
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { category, displayText, fingerprint, generatedFile, indexHunks, parseReport, preparePrompt, sensitiveFile, sortFiles } from "../src/review"
-import type { FileDiff } from "../src/review"
+import { category, displayText, fingerprint, generatedFile, indexHunks, parseReport, preparePrompt, sensitiveFile, sortFiles, sortSteps } from "../src/review"
+import type { FileDiff, WalkthroughStep } from "../src/review"
 
 const diff = (file: string, additions = 1, patch = "@@ -1 +1 @@\n-old\n+new"): FileDiff => ({ file, patch, additions, deletions: 1, status: "modified" })
 const step = (...hunks: string[]) => ({ title: "Titel", prose: "Änderung", hunks, importance: "normal", observations: [] })
@@ -30,6 +30,22 @@ describe("sortFiles", () => {
   })
 })
 
+test("walkthrough sorting changes group and excerpt order without changing the AI path or evidence", () => {
+  const files = [diff("a.ts"), diff("b.ts"), diff("m.ts", 999, "@@ -1 +1,4 @@\n-old\n+1\n+2\n+3\n+4"),
+    diff("z.ts", 1, "@@ -1 +1,6 @@\n-old\n+1\n+2\n+3\n+4\n+5\n+6")]
+  const hunks = indexHunks(files)
+  const make = (title: string, ids: number[]): WalkthroughStep => ({ id: title, title, prose: "Unveränderte Erklärung", importance: "normal",
+    observations: [], hunks: ids.map((index) => hunks[index]) })
+  const steps = [make("Z", [3]), make("A", [1, 0]), make("M", [2])]
+  expect(sortSteps(steps, "guided").map((step) => step.title)).toEqual(["Z", "A", "M"])
+  expect(sortSteps(steps, "path").map((step) => step.title)).toEqual(["A", "M", "Z"])
+  expect(sortSteps(steps, "impact").map((step) => step.title)).toEqual(["Z", "M", "A"])
+  expect(sortSteps(steps, "path")[0].hunks.map((hunk) => hunk.file)).toEqual(["a.ts", "b.ts"])
+  expect(steps[1].hunks.map((hunk) => hunk.file)).toEqual(["b.ts", "a.ts"])
+  expect(steps.map((step) => step.title)).toEqual(["Z", "A", "M"])
+  expect(sortSteps(steps, "impact").flatMap((step) => step.hunks.map((hunk) => hunk.id)).sort()).toEqual(hunks.map((hunk) => hunk.id).sort())
+})
+
 describe("model boundary", () => {
   test("secret file names are excluded", () => {
     for (const path of [".env", ".env.local", "config/.env.prod", "server.key", "credentials.json", "id_rsa", ".npmrc", "secrets/token.txt"]) expect(sensitiveFile(path)).toBe(true)
@@ -38,8 +54,14 @@ describe("model boundary", () => {
     expect(prepared.prompt).not.toContain("SECRET_SENTINEL")
     expect(prepared.excluded).toBe(1)
   })
-  test("prompt refuses oversized input instead of clipping evidence", () => {
-    expect(() => preparePrompt([diff("a.ts", 1, "x".repeat(100000)), diff("b.ts")], "Deutsch", 1000)).toThrow("zu groß")
+  test("oversized input becomes multiple bounded requests without clipping evidence", () => {
+    const patch = "x".repeat(100000)
+    const prepared = preparePrompt([diff("a.ts", 1, patch)], "Deutsch", 10000)
+    expect(prepared.batches.length).toBeGreaterThan(1)
+    expect(prepared.batches.every((batch) => batch.prompt.length <= prepared.budget)).toBe(true)
+    const excerpts = prepared.batches.flatMap((batch) => JSON.parse(batch.prompt.split("<diff-data>\n")[1].split("\n</diff-data>")[0]))
+    expect(excerpts.map((entry: { patch: string }) => entry.patch).join("")).toBe(patch)
+    expect(prepared.splitHunks).toBe(1)
   })
   test("upstream partial patches stay partial", () => {
     expect(preparePrompt([{ ...diff("a.ts"), more: true }]).incomplete).toBe(1)

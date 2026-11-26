@@ -4,6 +4,7 @@ import type { Context, PanelInput } from "@opencode/plugin/tui/context"
 import { testRender } from "@opentui/solid"
 import { createStore } from "solid-js/store"
 import plugin from "../src/tui"
+import { themeFixture } from "./theme-fixture"
 
 test("TUI renders diffs, navigates, sorts and generates a validated walkthrough", async () => {
   const slots = new Map<string, (input: unknown) => unknown>()
@@ -26,11 +27,16 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
   let currentSource = source
   let changeDuringGeneration = false
   let pauseGeneration: (() => Promise<void>) | undefined
+  let generationResponse: ((prompt: string) => { text: string }) | undefined
   let generationSignal: AbortSignal | undefined
+  let generatedCalls = 0
+  let createdSessions = 0
+  let removedSessions = 0
+  let confirmationMessage = ""
   const ctx = {
     options: {},
     location: { directory: "/fixture" },
-    theme: { text: { base: "white" } },
+    theme: themeFixture("dark"),
     data: { session: { get: () => ({ location: { directory: "/fixture" } }) } },
     storage: {
       store: (_key: string, options: { initial: object }) => {
@@ -54,17 +60,20 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
       },
       session: {
         create: async (input: { model: unknown; location: { directory: string } }) => {
+          createdSessions++
           selectedModel = input.model
           expect(input.location.directory).toBe("/fixture")
           return { id: "temporary-review" }
         },
-        remove: async () => {},
+        remove: async () => { removedSessions++ },
         generate: async (input: { sessionID: string; prompt: string }, options: { signal: AbortSignal }) => {
+        generatedCalls++
         expect(input.sessionID).toBe("temporary-review")
         sentPrompt = input.prompt
         generationSignal = options.signal
         if (pauseGeneration) await pauseGeneration()
         if (changeDuringGeneration) currentSource = [{ ...source[0], patch: "newer patch" }, source[1]]
+        if (generationResponse) return generationResponse(input.prompt)
         return { text: JSON.stringify({ overview: "Token-Erneuerung erklärt", steps: [
           { title: "Authentifizierung und Vertrag", prose: "Erneuert Tokens anhand des gemeinsamen Datenmodells.", hunks: ["h1", "h4"], importance: "critical", observations: [] },
           { title: "Abmelden", prose: "Das Abmelden verwendet jetzt den neuen Ablauf.", hunks: ["h2"], importance: "normal", observations: [{ kind: "decision", note: "Gemeinsamer Ablauf" }] },
@@ -75,7 +84,7 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
       slot: (claim: { append: string; render: (input: unknown) => unknown }) => slots.set(claim.append, claim.render),
       model: { current: () => modelAvailable ? ({ providerID: "fixture", modelID: "review-model", variant: "high" }) : undefined },
       dialog: {
-        confirm: async () => true,
+        confirm: async (input: { message: string }) => { confirmationMessage = input.message; return true },
         select: async (input: { options: typeof selectOptions }) => { selectOptions = input.options; return selection },
         prompt: async () => "v1.0.0",
       },
@@ -113,25 +122,25 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     expect(sentPrompt).toContain("new auth")
     expect(view.captureCharFrame()).toContain("Schritt 1/2 · Authentifizierung und Vertrag")
     expect(view.captureCharFrame()).toContain("Schritt 2/2 · Abmelden")
-    expect(view.captureCharFrame()).not.toContain("+new auth")
+    expect(view.captureCharFrame()).not.toContain("+ new auth")
     commands.get("guided-review.expand")?.()
-    await view.waitForFrame((frame) => frame.includes("+new auth"))
-    expect(view.captureCharFrame()).toContain("+new")
+    await view.waitForFrame((frame) => frame.includes("+ new auth"))
+    expect(view.captureCharFrame()).toContain("+ new")
     commands.get("guided-review.expand")?.()
-    await view.waitForFrame((frame) => !frame.includes("+new auth"))
+    await view.waitForFrame((frame) => !frame.includes("+ new auth"))
     const codeRow = view.captureCharFrame().split("\n").findIndex((line) => line.includes("Code · src/auth.ts · +1"))
     await view.mockMouse.click(4, codeRow)
-    await view.waitForFrame((frame) => frame.includes("+new auth"))
+    await view.waitForFrame((frame) => frame.includes("+ new auth"))
     await view.mockMouse.click(4, codeRow)
-    await view.waitForFrame((frame) => !frame.includes("+new auth"))
+    await view.waitForFrame((frame) => !frame.includes("+ new auth"))
     commands.get("guided-review.read")?.()
     await view.waitForFrame((frame) => frame.includes("1/2 Schritte gelesen"))
     commands.get("guided-review.expand-all")?.()
     await view.flush()
     commands.get("guided-review.page-down")?.()
-    await view.waitForFrame((frame) => frame.includes("+new extra"))
+    await view.waitForFrame((frame) => frame.includes("+ new extra"))
     commands.get("guided-review.expand-all")?.()
-    await view.waitForFrame((frame) => !frame.includes("+new extra"))
+    await view.waitForFrame((frame) => !frame.includes("+ new extra"))
     currentSource = [{ ...source[0], patch: "changed" }]
     await commands.get("guided-review.refresh")?.()
     await view.waitForFrame((frame) => frame.includes("Alte KI-Summaries wurden verworfen"))
@@ -195,6 +204,103 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     await standalone.waitForFrame((frame) => frame.includes("Token-Erneuerung erklärt"))
     expect(fallbackModelCalls).toBe(1)
     expect(selectedModel).toMatchObject({ providerID: "fixture", id: "default-model" })
+    const callsBeforeLarge = generatedCalls
+    currentSource = [{ ...source[0], patch: "@@ -1 +1 @@\n-old\n+" + "x".repeat(150000) }, source[1], source[2]]
+    await commands.get("guided-review.refresh")?.()
+    await commands.get("guided-review.generate")?.()
+    await standalone.waitForFrame((frame) => frame.includes("Token-Erneuerung erklärt"))
+    expect(generatedCalls - callsBeforeLarge).toBeGreaterThan(2)
+    expect(confirmationMessage).toContain("zusätzliche Zusammenführungs-Requests")
+    expect(confirmationMessage).toContain("1 große Hunks")
+    expect(createdSessions).toBe(removedSessions)
+
+    // Hold the second analysis and then synthesis: the first result must already
+    // be readable, and appending/finalizing must not reset code or read progress.
+    currentSource = source.slice(0, 2).map((file) => ({ ...file, patch: "@@ -1 +1 @@\n-old\n+" + "x".repeat(40000) }))
+    await commands.get("guided-review.refresh")?.()
+    generationResponse = (prompt) => {
+      const rows: { id?: string; hunks?: string[] }[] = JSON.parse(prompt.split("<diff-data>\n")[1].split("\n</diff-data>")[0])
+      const ids = [...new Set(rows.flatMap((row) => row.id ? [row.id] : row.hunks!))]
+      return { text: JSON.stringify({ overview: rows[0].id ? "Teilanalyse bereit" : "Gemeinsamer Walkthrough", steps: ids.map((id) => ({
+        title: `Teilabschnitt ${id}`, prose: `Verhalten von ${id} erklärt.`, hunks: [id], importance: "normal", observations: [],
+      })) }) }
+    }
+    let request = 0
+    let releaseSecond!: () => void
+    let releaseSynthesis!: () => void
+    let secondStarted!: () => void
+    let synthesisStarted!: () => void
+    const secondPending = new Promise<void>((resolve) => { secondStarted = resolve })
+    const synthesisPending = new Promise<void>((resolve) => { synthesisStarted = resolve })
+    pauseGeneration = async () => {
+      request++
+      if (request === 2) await new Promise<void>((resolve) => { releaseSecond = resolve; secondStarted() })
+      if (request === 3) await new Promise<void>((resolve) => { releaseSynthesis = resolve; synthesisStarted() })
+    }
+    const incremental = commands.get("guided-review.generate")?.()
+    await secondPending
+    await standalone.waitForFrame((frame) => frame.includes("Schritt 1/1 · Teilabschnitt h1"))
+    expect(standalone.captureCharFrame()).toContain("Vorläufige Teilanalysen")
+    expect(standalone.captureCharFrame()).toContain("Code-Analyse 2/2")
+    expect(standalone.captureCharFrame()).toContain("KI-Walkthrough läuft")
+    expect(standalone.renderer.root.findDescendantById("review-running-status")).toBeDefined()
+    expect(standalone.captureCharFrame()).not.toContain("nicht möglich")
+    commands.get("guided-review.read")?.()
+    commands.get("guided-review.expand")?.()
+    await standalone.waitForFrame((frame) => frame.includes("1/1 Schritte gelesen") && frame.includes("+ xxx"))
+    releaseSecond()
+    await synthesisPending
+    await standalone.waitForFrame((frame) => frame.includes("1/2 Schritte gelesen") && frame.includes("+ xxx"))
+    expect(standalone.captureCharFrame()).toContain("Lesepfad zusammenführen")
+    releaseSynthesis()
+    await incremental
+    await standalone.waitForFrame((frame) => frame.includes("Gemeinsamer Walkthrough"))
+    expect(standalone.captureCharFrame()).toContain("1/2 Schritte gelesen")
+    expect(standalone.captureCharFrame()).toContain("+ xxx")
+    expect(standalone.captureCharFrame()).not.toContain("Vorläufige Teilanalysen")
+    expect(standalone.renderer.root.findDescendantById("review-running-status")).toBeUndefined()
+
+    // Refresh discards even a valid partial report, despite an unchanged diff;
+    // a late response from the aborted request cannot put it back.
+    let releaseCanceled!: () => void
+    let cancelStarted!: () => void
+    const cancelPending = new Promise<void>((resolve) => { cancelStarted = resolve })
+    request = 0
+    pauseGeneration = async () => {
+      if (++request === 2) await new Promise<void>((resolve) => { releaseCanceled = resolve; cancelStarted() })
+    }
+    const canceled = commands.get("guided-review.generate")?.()
+    await cancelPending
+    await standalone.waitForFrame((frame) => frame.includes("Vorläufige Teilanalysen"))
+    await commands.get("guided-review.refresh")?.()
+    await standalone.waitForFrame((frame) => frame.includes("Rohdiff"))
+    releaseCanceled()
+    await canceled
+    await standalone.flush()
+    expect(standalone.captureCharFrame()).not.toContain("Teilanalyse bereit")
+    expect(standalone.captureCharFrame()).not.toContain("Schritt 1/1")
+
+    const validResponse = generationResponse
+    pauseGeneration = undefined
+    generationResponse = (prompt) => {
+      if (prompt.includes('"id":"h2"')) throw new Error("Teilrequest fehlgeschlagen")
+      return validResponse!(prompt)
+    }
+    await commands.get("guided-review.generate")?.()
+    await standalone.flush()
+    expect(standalone.captureCharFrame()).toContain("Teilrequest fehlgeschlagen")
+    expect(standalone.captureCharFrame()).toContain("Vorläufige Teilanalysen wurden verworfen")
+    expect(standalone.captureCharFrame()).not.toContain("Teilabschnitt")
+    generationResponse = validResponse
+
+    // A changed worktree invalidates partial results at completion as well.
+    pauseGeneration = undefined
+    changeDuringGeneration = true
+    await commands.get("guided-review.generate")?.()
+    await standalone.waitForFrame((frame) => frame.includes("während der Generierung geändert"))
+    expect(standalone.captureCharFrame()).not.toContain("Teilabschnitt")
+    expect(standalone.captureCharFrame()).not.toContain("Vorläufige Teilanalysen")
+    expect(createdSessions).toBe(removedSessions)
     commands.get("guided-review.close")?.()
     expect(navigations.at(-1)).toEqual({ type: "home" })
   } finally {

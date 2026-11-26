@@ -20,13 +20,13 @@ Wichtig für den UI-Vergleich: Im untersuchten `WalkthroughStream.tsx` sind die 
 - Mehrere Dateien pro Schritt und mehrere Schritte pro Datei möglich.
 - Scrollstream mit sichtbaren Erklärungen, einzeln aufklappbaren Code-Stellen und optionalen Gelesen-Markierungen.
 - Ein Hunk höchstens einmal; alle übrigen Stellen in „Weitere Änderungen“.
-- Unvollständige Hunks werden nicht zum Modell geschickt. Bei Überschreitung des festen Digest-Budgets wird vor der Generierung abgebrochen.
+- Unvollständige Hunks werden nicht zum Modell geschickt. Seit der Mehrrequest-Erweiterung werden große Diffs und riesige Einzelhunks verlustfrei auf begrenzte Requests verteilt; validierte Teilanalysen werden anschließend zu einem globalen Lesepfad zusammengeführt.
 - Bestehende Base-/Umfangsauswahl und sessionloser Zugriff bleiben erhalten.
 
 ## Bewusste Unterschiede / noch nicht umgesetzt
 
 - OpenChamber hat stabile inhaltsbasierte Hunk-IDs, persistente Cache-Einträge, Kapitel, eigene Modell-/Sprachwahl und weiterlaufende Hintergrundjobs. Unser MVP hält nur den aktuellen Report im Speicher und verwirft ihn bei jeder Snapshot-/Vergleichsänderung; deshalb reichen request-lokale Anker.
-- OpenChamber beurteilt die Kontextgröße anhand des Modells. Der MVP hat ein festes Zeichenbudget für den Digest, keine vollständige Token-Vorausberechnung.
+- OpenChamber beurteilt die Kontextgröße anhand des Modells und lehnt zu große Digests ab. Der MVP verwendet dagegen ein festes Zeichenbudget pro Request und bei Bedarf mehrteilige Analyse plus hierarchische Zusammenführung; keine vollständige Token-Vorausberechnung.
 - Keine PR-Provider, Inline-Kommentare, per-Hunk-Teilregenerierung oder zusätzliche Kontextzeilen aus vollständigen Dateien.
 - Lesereihenfolge und Erklärungsqualität bleiben Modelloutput; die Validierung garantiert gültige Code-Anker, nicht die Wahrheit jeder Aussage.
 

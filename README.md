@@ -7,10 +7,15 @@ TUI-only Plugin für **OpenCode V2.4.1**. Ergänzt den eingebauten Diff-Viewer u
 - Ein durchgängiger Lesestream: Erklärung und zugehörige Code-Stellen direkt untereinander, ohne getrennte Dateiauswahl.
 - Thematische, dateiübergreifende Schritte: Verhalten, Datenfluss, Vertrag, Architekturentscheidung oder Randfall statt eine Summary pro Datei.
 - Code-Ausschnitte einzeln aufklappbar, echte Hunk-Anker und Fortschritt „Gelesen“ pro Schritt.
+- Große Änderungen werden automatisch in mehrere begrenzte Modell-Requests aufgeteilt und anschließend zu einem Lesepfad zusammengeführt – kein festes Gesamtlimit von 60.000 Zeichen mehr.
+- Fertige Teilanalysen erscheinen sofort: bereits lesen und Code aufklappen, während die nächsten Analysen und die Zusammenführung laufen.
+- Theme-basierte Kartenansicht mit hinterlegten Schritten, abgerundeten Rahmen, klarer Typografie, farbigen Diff-Zeilen und Gelesen-Fortschrittsleiste. Der aktive Schritt ist über seinen Akzentrahmen erkennbar; Hell-/Dunkel- und Live-Themewechsel werden übernommen.
+- Aufgeklappte Hunks verwenden OpenTUIs native Diff-Komponente wie der interne OpenCode-Viewer: echte Zeilennummern, getrennte Änderungszeichen, Syntax-Highlighting nach Dateityp und Theme-basierte Diff-Hintergründe.
+- Animierter Spinner mit laufender Phase und verstrichener Zeit während KI-Generierung und Diff-Laden.
 - Session optional: eigene TUI-Seite vom Homescreen, Session-Panel innerhalb einer Session.
 - Vergleichs-Base aus Branchliste/Default-Branch oder als manuell eingegebener Branch, Tag bzw. Commit.
 - Diff-Umfang: Arbeitskopie, Branch inklusive lokaler Änderungen oder nur Branch-Commits.
-- Drei Sortierungen für den Rohdiff / weitere Änderungen: empfohlene Lesereihenfolge, Dateipfad, Änderungsumfang. Die KI-Schritte behalten ihre inhaltliche Reihenfolge.
+- Drei Sortierungen für Walkthrough, Rohdiff und weitere Änderungen: empfohlene Lesereihenfolge, Dateipfad, Änderungsumfang. Thematische Schritte bleiben als Gruppen zusammen; „Lesereihenfolge“ stellt den ursprünglichen KI-Pfad wieder her.
 - Ohne KI: Datenmodell → Konfiguration → Implementierung → Tests → Dokumentation → Lockfiles.
 - Auf Knopfdruck: Überblick, zusammenhängender Walkthrough und wenige belegte Beobachtungen (Entscheidung, Aufwand, Einschränkung, Unterschied zwischen Pfaden, nicht belegte Zusage). Keine generische Prüfliste oder Sicherheitsbewertung.
 - Gewähltes OpenCode-Modell inklusive Variante; ohne Auswahl wird das konfigurierte Default-Modell verwendet. Projektbezogene Provider werden unterstützt.
@@ -50,7 +55,7 @@ OpenCode in einem Git-/VCS-Projekt starten und `/review` ausführen. Alternativ 
 | `Enter` | Code-Stellen des aktiven Schritts auf-/zuklappen |
 | `e` | Alle Code-Stellen auf-/zuklappen |
 | `Space` | Aktiven Schritt als gelesen / ungelesen markieren |
-| `s` | Rohdiff-/Rest-Sortierung wechseln |
+| `s` | Walkthrough-/Diff-Sortierung wechseln |
 | `g` | KI-Walkthrough generieren, nach Bestätigung |
 | `r` | Diffs aktualisieren; laufende Generierung abbrechen |
 | `d` | Diff-Umfang auswählen |
@@ -61,6 +66,24 @@ OpenCode in einem Git-/VCS-Projekt starten und `/review` ausführen. Alternativ 
 Mit Maus/Trackpad einfach durchscrollen. Auf **▸ Code** klicken, um genau diesen Ausschnitt direkt bei der Erklärung zu öffnen. Auf **[ ] Gelesen** klicken, um den Schritt abzuhaken. Alle Erklärungen bleiben sichtbar; keine Dateiauswahl oben mit separatem Diff unten.
 
 Eine Datei kann Code zu mehreren Aspekten beitragen; ein Aspekt kann Stellen aus mehreren Dateien verbinden. Tests gehören nach Möglichkeit direkt zum beschriebenen Verhalten. Jeder Hunk darf nur einem Schritt zugeordnet sein. **Weitere Änderungen** enthält ausgelassene, generierte, sensible und unvollständige Stellen – nichts wird durch die KI-Zusammenfassung versteckt.
+
+`s` sortiert auch bereits generierte Schritte: **Dateipfad** verwendet den alphabetisch ersten Pfad eines Schritts, **Änderungsumfang** dessen tatsächlich hinzugefügte/entfernte Hunk-Zeilen. Die Code-Ausschnitte innerhalb eines Schritts folgen derselben Sortierung. Erklärung und Anker bleiben unverändert; aufgeklappter Code und Gelesen-Markierungen bleiben erhalten. Ein manueller Sortierwechsel zeigt den Anfang des neu sortierten Streams.
+
+### Große Diffs: mehrere Requests
+
+Kleine Änderungen benötigen weiterhin genau einen Modellaufruf. Größere Änderungen werden automatisch auf mehrere Analyse-Requests verteilt. Die Bestätigung nennt deren Anzahl vorab und weist auf zusätzliche Zusammenführungs-Requests und Modellkosten hin.
+
+Die Aufteilung zählt den vollständig JSON-serialisierten Input inklusive Escaping. Ein einzelner sehr großer Hunk wird an Zeilengrenzen (bei extrem langen Einzelzeilen auch innerhalb der Zeile) verlustfrei in nummerierte Teile zerlegt. Die KI sieht jeweils nur dieses Teilstück, mit Original-Hunk-ID und Kennzeichnung des Teilkontexts. Der aufgeklappte Code im Review bleibt der originale vollständige Hunk, nicht ein KI-Snippet.
+
+Nach den Analysen bekommt ein weiterer Request ihre validierten Erklärungen und Anker – **nicht noch einmal den gesamten Code** – und verbindet sie zu einem gemeinsamen Lesepfad. Sind auch diese Texte zu groß, erfolgt die Zusammenführung hierarchisch in bis zu drei Ebenen. Requests laufen nacheinander, um Provider-Ratelimits zu schonen; „Code-Analyse X/Y“ und „Lesepfad zusammenführen“ zeigen den Fortschritt.
+
+**Schon während der Generierung lesen:** Nach jedem abgeschlossenen Analyse-Request werden seine validierten Schritte sofort zum Lesestream hinzugefügt. Sie sind als **vorläufig** gekennzeichnet und beziehen sich auf den geladenen Diff-Stand. Während der Zusammenführung bleibt dieser Lesestream sichtbar; erst nach der abschließenden Diff-Prüfung wird er durch den gemeinsamen Walkthrough ersetzt. Neue Ergebnisse setzen weder Scrollposition noch aufgeklappten Code zurück. Gelesen-Markierungen bleiben für unveränderte Erklärungen erhalten, auch wenn sich deren Schritt-Nummer ändert. Erweiterte, neu formulierte oder zusammengeführte Erklärungen müssen erneut gelesen werden.
+
+Das ist eine Anzeige pro abgeschlossenem Request, **kein Token-Streaming**: Bei kleinen Diffs mit einem einzigen Request erscheint die Erklärung weiterhin erst nach dessen Antwort. Bei Refresh, Abbruch, Analysefehler oder einem inzwischen geänderten Diff werden vorläufige Ergebnisse verworfen; eine fehlgeschlagene Zusammenführung kann weiterhin auf die gültigen Teilanalysen zurückfallen.
+
+Eine Zusammenführung darf bereits erklärte Anker nicht verlieren. Bei ungültigem Output, Providerfehler oder ausbleibender Größenreduktion bleibt ein ausdrücklich gekennzeichneter Lesestream der ursprünglichen Teilanalysen erhalten. Erklärungen über verschiedene Teile desselben Hunks werden dabei zusammengeführt, nicht verworfen. Ein Abbruch stoppt die übrige Request-Kette; beim Abschluss wird der Diff-Stand wie bisher nochmals geprüft.
+
+Mehrstufige Analysen können Zusammenhänge über Request-Grenzen weniger zuverlässig erkennen als ein Modell, das den ganzen Diff auf einmal sieht. Der feste Betrag ist jetzt eine **Request-Grenze**, keine Gesamtgrenze und keine modellgenaue Tokenberechnung.
 
 ### Vergleich gegen den Default-Branch
 
@@ -79,12 +102,13 @@ Es ist also ein branchbezogener Merge-Base-Vergleich, kein direkter Vergleich de
 - Änderungen außerhalb einer Generierung werden erst mit `r` geladen. Während der Generierung wird der Stand nochmals geprüft; veraltete Antworten werden verworfen.
 - Der Diff enthält drei Kontextzeilen. Binärdateien und upstream gekürzte Diffs haben entsprechend wenig/keinen interpretierbaren Inhalt.
 - Je aufgeklapptem Ausschnitt werden maximal 800 Diff-Zeilen dargestellt; die Grenze wird sichtbar angezeigt.
-- Der KI-Digest hat ein Budget von ca. 60.000 Zeichen. Größere Diffs werden **vor dem Modellaufruf abgelehnt**, nicht still gekürzt. Sensible und konservativ erkannte generierte Dateien (Lockfiles, `.min.js/.min.css`, `.snap`) werden ausgeschlossen. Unvollständige Hunks werden nicht an die KI gesendet; vollständige Hunks einer teilweise gelieferten Datei können verwendet werden.
+- Pro Request gilt ein Budget von ca. 60.000 Zeichen inklusive Walkthrough-Anweisungen und JSON-Escaping; konfigurierte Projekt-/Agent-Anweisungen kommen serverseitig hinzu. Größere Diffs werden automatisch auf mehrere Requests verteilt, nicht still gekürzt. Sensible und konservativ erkannte generierte Dateien (Lockfiles, `.min.js/.min.css`, `.snap`) werden ausgeschlossen. Unvollständige Hunks werden nicht an die KI gesendet; vollständige Hunks einer teilweise gelieferten Datei können verwendet werden.
 - Der KI-Bericht kann Hunks auslassen. Sie bleiben unter **Weitere Änderungen** zugänglich und bekommen keine erfundene Erklärung. Code und Dateipfade werden aus den tatsächlichen Ankern aufgelöst, nicht aus KI-generierten Snippets übernommen.
 - Ohne KI wird ein sortierter Rohdiff mit eingeklappten Code-Stellen angezeigt; thematische Erklärungen entstehen erst nach `g`.
 - KI-Summaries sind Review-Hilfen, keine verifizierten Sicherheitsbefunde. Die Generierung kann Kosten verursachen und nutzt OpenCodes transiente Session-Generierung, ohne Chat-Nachrichten hinzuzufügen.
 - Die temporäre Session wird nach Erfolg, Fehler oder Abbruch gelöscht. Sie kann kurz in der Sessionliste erscheinen. Bei einem harten Prozessabbruch oder nicht erreichbarem Server kann sie zurückbleiben (Titel: `Guided Review (temporär)`).
-- Kein Syntax-Highlighting innerhalb der Diff-Zeilen, kein Inline-Kommentar-/Hunk-Workflow und keine Änderung am eingebauten Diff-Viewer.
+- Syntax-Highlighting verwendet OpenTUIs Sprachparser und die Syntaxfarben des OpenCode-Themes. Unbekannte Dateitypen bleiben lesbarer Klartext; Metadaten, Binärhinweise und unvollständige Hunks werden unverändert als Rohdiff dargestellt. Kein Inline-Kommentar-/Hunk-Workflow und keine Änderung am eingebauten Diff-Viewer.
+- Schriftart und Schriftgröße bestimmt das Terminal. Das Plugin verbessert die Texthierarchie mit Fettdruck, Abständen und begrenzter Zeilenbreite für Erklärungen, verändert aber keine Terminal- oder Desktop-Einstellungen.
 
 ## Datenschutz
 
@@ -104,10 +128,18 @@ Dateien:
 
 - `src/tui.tsx`: Panel, Keybindings, OpenCode-Client-Aufrufe, Request-Lifecycle.
 - `src/stream.tsx`: Scrollbarer Walkthrough, aufklappbare Code-Stellen, Rest-Diffs, Gelesen-Fortschritt.
+- `src/appearance.ts`: Semantische OpenCode-Themefarben für Karten, Status, Texte und Diffs.
+- `src/hunk-diff.tsx`: Native Unified-Diffs mit Syntaxfarben, Zeilennummern und gültiger begrenzter Anzeige.
+- `src/spinner.tsx`: Animierter Laufstatus mit Phase, Laufzeit und Timer-Bereinigung.
 - `src/generate.ts`: Projektbezogene Generierung und Bereinigung der temporären Session.
+- `src/walkthrough.ts`: Mehrteilige Analyse, begrenzte hierarchische Zusammenführung und verlustfreier Fallback auf Teilanalysen.
 - `src/review.ts`: Hunk-Index, thematischer Prompt, Sortierung, Budget, Secret-Dateifilter, JSON-/Ankervalidierung, Snapshot-Hash.
 - `tests/review.test.ts`: Tests der Review-Logik.
+- `tests/walkthrough.test.ts`: Request-Budgets, verlustfreie Hunk-Aufteilung, globale/hierarchische Zusammenführung, Fallback und Abbruch der Request-Kette.
 - `tests/tui.test.tsx`: Echter OpenTUI-Test-Renderer mit gemocktem OpenCode-Client; prüft Anzeige, Navigation, Sortierung, Base/Umfang, sessionlose Route, Default-Modell, Generierung, veraltete Ergebnisse und Abbruch.
+- `tests/stream.test.tsx`: Prüft schrittweise Updates ohne Scroll-/Navigations-Reset, aufgeklappten Code und Gelesen-Markierungen bei neuen bzw. umgruppierten Schritten.
+- `tests/hunk-diff.test.tsx`: Native Diff-Zeilennummern, Syntaxfarben mit gemocktem Sprachparser und Anzeigegrenzen ohne Veränderung der Original-Hunks.
+- `tests/spinner.test.tsx`: Animation, Phasenwechsel und Entfernen des Laufstatus beim Abschluss.
 
 Die Tests rufen keinen Modellprovider auf. Die tatsächliche KI-Qualität und das Laden im laufenden OpenCode müssen zusätzlich interaktiv geprüft werden.
 

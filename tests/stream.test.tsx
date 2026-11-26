@@ -1,0 +1,217 @@
+import { expect, test } from "bun:test"
+import { PluginContextProvider } from "@opencode/plugin/tui"
+import type { Context } from "@opencode/plugin/tui/context"
+import type { BoxRenderable, DiffRenderable, ScrollBoxRenderable } from "@opentui/core"
+import { RGBA, TextAttributes } from "@opentui/core"
+import { testRender } from "@opentui/solid"
+import { createSignal } from "solid-js"
+import { indexHunks } from "../src/review"
+import type { FileDiff, Report, SortMode, WalkthroughStep } from "../src/review"
+import { ReviewStream } from "../src/stream"
+import { themeFixture } from "./theme-fixture"
+
+test("appending analyses preserves scroll, active step, expanded code and read state", async () => {
+  const commands = new Map<string, () => unknown>()
+  const ctx = {
+    theme: themeFixture("dark"),
+    keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+      for (const command of factory().commands) commands.set(command.id, command.run)
+    } },
+  } as unknown as Context
+  const files: FileDiff[] = ["a.ts", "b.ts", "c.ts"].map((file) => ({ file,
+    patch: `@@ -1 +1 @@\n-old\n+${file}`, additions: 1, deletions: 1, status: "modified" }))
+  const hunks = indexHunks(files)
+  const makeStep = (index: number): WalkthroughStep => ({ id: `step-${index + 1}`, title: `Aspekt ${index + 1}`,
+    prose: Array.from({ length: 6 }, (_, line) => `Erklärung ${index + 1}, Zeile ${line + 1}`).join("\n"),
+    hunks: [hunks[index]], importance: "normal", observations: [] })
+  const first = makeStep(0)
+  const second = makeStep(1)
+  const third = makeStep(2)
+  const [report, setReport] = createSignal<Report>({ overview: "Lesepfad", steps: [first, second] })
+  const [revision, setRevision] = createSignal(0)
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}>
+      <ReviewStream files={files} report={report()} sort="guided" snapshot="same" reviewRevision={revision()} />
+    </PluginContextProvider>
+  ), { width: 120, height: 40 })
+  try {
+    await view.flush()
+    const scroll = view.renderer.root.getChildren()[0] as ScrollBoxRenderable
+    commands.get("guided-review.next")?.()
+    commands.get("guided-review.expand")?.()
+    commands.get("guided-review.read")?.()
+    await view.flush()
+    commands.get("guided-review.down")?.()
+    await view.flush()
+    const position = scroll.scrollTop
+    expect(position).toBeGreaterThan(0)
+    setReport({ overview: "Mehr Teilanalysen", steps: [first, second, third] })
+    await view.flush()
+    expect(scroll.scrollTop).toBe(position)
+    scroll.scrollTo(0)
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("1/3 Schritte gelesen")
+    expect(view.captureCharFrame()).toContain("+ b.ts")
+    // Enter must still target the second (active) step, not the first.
+    commands.get("guided-review.expand")?.()
+    await view.flush()
+    expect(view.captureCharFrame()).not.toContain("+ b.ts")
+
+    // Positional IDs change during regrouping; unchanged content remains read.
+    setReport({ overview: "Zusammengeführt", steps: [third, first, { ...second, id: "step-3" }] })
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("1/3 Schritte gelesen")
+    commands.get("guided-review.read")?.()
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("0/3 Schritte gelesen")
+    commands.get("guided-review.read")?.()
+    setReport({ overview: "Neu formuliert", steps: [third, first, { ...second, prose: "Neue Erklärung" }] })
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("0/3 Schritte gelesen")
+
+    setRevision(1)
+    await view.flush()
+    expect(scroll.scrollTop).toBe(0)
+    commands.get("guided-review.expand")?.()
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("+ c.ts")
+  } finally {
+    await view.dispose()
+  }
+})
+
+test("changing sort reorders a generated walkthrough and retains code/read state", async () => {
+  const commands = new Map<string, () => unknown>()
+  const ctx = { theme: themeFixture("dark"),
+    keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+      for (const command of factory().commands) commands.set(command.id, command.run)
+    } },
+  } as unknown as Context
+  const files: FileDiff[] = ["a.ts", "m.ts", "z.ts"].map((file, index) => ({ file, additions: index + 1, deletions: 1,
+    status: "modified", patch: `@@ -1 +1,${index + 1} @@\n-old\n${Array.from({ length: index + 1 }, () => `+${file}`).join("\n")}` }))
+  const hunks = indexHunks(files)
+  const make = (index: number): WalkthroughStep => ({ id: `step-${index}`, title: files[index].file, prose: "Verhalten erklärt.",
+    hunks: [hunks[index]], importance: "normal", observations: [] })
+  const report: Report = { overview: "Lesepfad", steps: [make(2), make(0), make(1)] }
+  const [sort, setSort] = createSignal<SortMode>("guided")
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} report={report} sort={sort()} snapshot="same" /></PluginContextProvider>
+  ), { width: 100, height: 50 })
+  try {
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("Schritt 1/3 · z.ts")
+    commands.get("guided-review.read")?.()
+    commands.get("guided-review.expand")?.()
+    setSort("path")
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("Schritt 1/3 · a.ts")
+    expect(view.captureCharFrame()).toContain("Schritt 2/3 · m.ts")
+    expect(view.captureCharFrame()).toContain("Schritt 3/3 · z.ts")
+    expect(view.captureCharFrame()).toContain("1/3 Schritte gelesen")
+    expect(view.captureCharFrame()).toContain("+ z.ts")
+    setSort("impact")
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("Schritt 1/3 · z.ts")
+    expect(view.captureCharFrame()).toContain("Schritt 2/3 · m.ts")
+    expect(view.captureCharFrame()).toContain("Schritt 3/3 · a.ts")
+    expect(view.captureCharFrame()).toContain("1/3 Schritte gelesen")
+    setSort("guided")
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("Schritt 2/3 · a.ts")
+    expect(report.steps[0].title).toBe("z.ts")
+  } finally {
+    await view.dispose()
+  }
+})
+
+test("review cards use semantic colors, bold headings and live light/dark themes", async () => {
+  const commands = new Map<string, () => unknown>()
+  const [theme, setTheme] = createSignal(themeFixture("dark"))
+  const ctx = {
+    get theme() { return theme() },
+    keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+      for (const command of factory().commands) commands.set(command.id, command.run)
+    } },
+  } as unknown as Context
+  const files: FileDiff[] = ["src/contract.ts", "src/implementation.ts"].map((file) => ({ file,
+    patch: "@@ -1 +1 @@\n-old behavior\n+new behavior", additions: 1, deletions: 1, status: "modified" }))
+  const hunks = indexHunks(files)
+  const report: Report = { overview: "Vertrag und Verhalten im Zusammenhang lesen.", steps: hunks.map((hunk, index) => ({
+    id: `step-${index + 1}`, title: index ? "Implementierung" : "Vertrag",
+    prose: "Der neue Ablauf folgt dem gemeinsamen Vertrag.", importance: "normal", observations: [], hunks: [hunk],
+  })) }
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} report={report} sort="guided" snapshot="same" /></PluginContextProvider>
+  ), { width: 100, height: 40 })
+  try {
+    commands.get("guided-review.expand")?.()
+    for (const mode of ["dark", "light"] as const) {
+      setTheme(themeFixture(mode))
+      await view.flush()
+      const card = view.renderer.root.findDescendantById("review-section-0") as BoxRenderable
+      const other = view.renderer.root.findDescendantById("review-section-1") as BoxRenderable
+      expect(card.backgroundColor.equals(RGBA.fromHex(theme().background.raised.base))).toBe(true)
+      expect(card.borderColor.equals(RGBA.fromHex(theme().text.action.primary.base))).toBe(true)
+      expect(other.borderColor.equals(RGBA.fromHex(theme().border.base))).toBe(true)
+      expect(card.borderStyle).toBe("rounded")
+      const spans = view.captureSpans().lines.flatMap((line) => line.spans)
+      const heading = spans.find((span) => span.text.includes("Schritt 1/2"))!
+      expect(heading.attributes & TextAttributes.BOLD).toBe(TextAttributes.BOLD)
+      expect(heading.fg.equals(RGBA.fromHex(theme().text.action.primary.base))).toBe(true)
+      const addition = spans.find((span) => span.text.includes("new behavior"))!
+      const removal = spans.find((span) => span.text.includes("old behavior"))!
+      expect(addition.bg.equals(RGBA.fromHex(theme().diff.background.added))).toBe(true)
+      expect(removal.bg.equals(RGBA.fromHex(theme().diff.background.removed))).toBe(true)
+      const diff = view.renderer.root.findDescendantById(`review-diff-${hunks[0].id}`) as DiffRenderable
+      expect(diff.filetype).toBe("typescript")
+      expect(diff.showLineNumbers).toBe(true)
+      expect(diff.addedSignColor.equals(RGBA.fromHex(theme().diff.text.added))).toBe(true)
+      expect(diff.removedSignColor.equals(RGBA.fromHex(theme().diff.text.removed))).toBe(true)
+    }
+    // A narrow panel still wraps prose and paths; it does not add horizontal scrolling.
+    view.resize(52, 40)
+    await view.flush()
+    const frame = view.captureCharFrame()
+    expect(frame).toContain("Schritt 1/2 · Vertrag")
+    expect(frame).toContain("new behavior")
+    expect(frame).toContain("Code · src/contract.ts")
+    const scroll = view.renderer.root.getChildren()[0] as ScrollBoxRenderable
+    expect(scroll.scrollWidth).toBeLessThanOrEqual(52)
+  } finally {
+    await view.dispose()
+  }
+})
+
+test("unknown languages stay readable and metadata/incomplete hunks retain raw fallback", async () => {
+  const commands = new Map<string, () => unknown>()
+  const ctx = { theme: themeFixture("dark"),
+    keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+      for (const command of factory().commands) commands.set(command.id, command.run)
+    } },
+  } as unknown as Context
+  const files: FileDiff[] = [
+    { file: "a.unknown-extension", patch: "@@ -1 +1 @@\n-old opaque\n+new opaque", additions: 1, deletions: 1, status: "modified" },
+    { file: "b.ts", patch: "@@ -1,5 +1,5 @@\n-old partial\n+new partial", additions: 1, deletions: 1, status: "modified", more: true },
+    { file: "c.png", patch: "Binary files differ", additions: 0, deletions: 0, status: "modified" },
+  ]
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} sort="path" snapshot="same" /></PluginContextProvider>
+  ), { width: 100, height: 40 })
+  try {
+    await view.flush()
+    commands.get("guided-review.expand-all")?.()
+    await view.flush()
+    const frame = view.captureCharFrame()
+    expect(frame).toContain("+ new opaque")
+    expect(frame).toContain("Unvollständiger Ausschnitt")
+    expect(frame).toContain("+new partial")
+    expect(frame).toContain("Binary files differ")
+    expect(frame).not.toContain("Error parsing diff")
+    const native = view.renderer.root.findDescendantById("review-diff-h1") as DiffRenderable
+    expect(native.filetype).toBeUndefined()
+    expect(view.renderer.root.findDescendantById("review-diff-h2")).toBeUndefined()
+    expect(view.renderer.root.findDescendantById("review-diff-h3")).toBeUndefined()
+  } finally {
+    await view.dispose()
+  }
+})
