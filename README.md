@@ -9,6 +9,7 @@ TUI-only Plugin für **OpenCode V2.4.1**. Ergänzt den eingebauten Diff-Viewer u
 - Ein durchgängiger Lesestream: Erklärung und zugehörige Code-Stellen direkt untereinander, ohne getrennte Dateiauswahl.
 - Thematische, dateiübergreifende Schritte: Verhalten, Datenfluss, Vertrag, Architekturentscheidung oder Randfall statt eine Summary pro Datei.
 - Code-Ausschnitte einzeln aufklappbar, echte Hunk-Anker und Fortschritt „Gelesen“ pro Schritt.
+- Hunks direkt inline mit mehrzeiligen Kommentaren annotieren, Kommentare sammeln, bearbeiten und nach Vorschau als eine Nachricht an den Agenten schicken: standardmäßig in die aktuelle Unterhaltung, optional in eine separate Review-Session.
 - Große Änderungen werden automatisch in mehrere begrenzte Modell-Requests aufgeteilt und anschließend zu einem Lesepfad zusammengeführt – kein festes Gesamtlimit von 60.000 Zeichen mehr.
 - Fertige Teilanalysen erscheinen sofort: bereits lesen und Code aufklappen, während die nächsten Analysen und die Zusammenführung laufen.
 - Theme-basierte Kartenansicht mit hinterlegten Schritten, abgerundeten Rahmen, klarer Typografie, farbigen Diff-Zeilen und Gelesen-Fortschrittsleiste. Der aktive Schritt ist über seinen Akzentrahmen erkennbar; Hell-/Dunkel- und Live-Themewechsel werden übernommen.
@@ -92,12 +93,31 @@ OpenCode in einem Git-/VCS-Projekt starten und `/hunk` ausführen. Alternativ in
 | `r` | Diffs aktualisieren; laufende Generierung abbrechen |
 | `d` | Diff-Umfang auswählen |
 | `b` | Base auswählen (inkl. Default-Branch) oder Ref manuell eingeben |
+| `c` | Gesammelte Kommentare anzeigen, bearbeiten, löschen oder übergeben |
 | `f` | Fullscreen / Seitenpanel wechseln (nur innerhalb einer Session) |
 | `Esc` | Panel schließen bzw. zum Homescreen zurück |
 
 Mit Maus/Trackpad einfach durchscrollen. Auf **▸ Code** klicken, um genau diesen Ausschnitt direkt bei der Erklärung zu öffnen. Auf **[ ] Gelesen** klicken, um den Schritt abzuhaken. Alle Erklärungen bleiben sichtbar; keine Dateiauswahl oben mit separatem Diff unten.
 
 Eine Datei kann Code zu mehreren Aspekten beitragen; ein Aspekt kann Stellen aus mehreren Dateien verbinden. Tests gehören nach Möglichkeit direkt zum beschriebenen Verhalten. Jeder Hunk darf nur einem Schritt zugeordnet sein. **Weitere Änderungen** enthält ausgelassene, generierte, sensible und unvollständige Stellen – nichts wird durch die KI-Zusammenfassung versteckt.
+
+### Kommentare sammeln und an den Agenten übergeben
+
+Mit **[+ Kommentar]** direkt am Hunk ein mehrzeiliges Inline-Feld öffnen – ohne Dialog, Hunk-Auswahlschritt oder `a`-Shortcut. **Enter** fügt eine neue Zeile ein, **Speichern / Ctrl+Enter** übernimmt den Kommentar in die Sammlung, **Abbrechen / Esc** verwirft nur den aktuellen Entwurf. Speichern sendet noch keine Nachricht. Während der Eingabe werden Review-Shortcuts nicht ausgelöst. Bestehende Kommentare lassen sich mit **Bearbeiten** ebenfalls inline ändern oder mit **Entfernen** löschen.
+
+Kommentare gelten zunächst für den ganzen Hunk. Die native Diff-Komponente bietet keine öffentliche Schnittstelle für Hover-Buttons pro Zeile; Zeilenkommentare und Drag-Auswahl sind deshalb vorerst nicht Teil der Bedienung. Bereits vorhandene Zeilenanker bleiben beim Bearbeiten und Übergeben erhalten.
+
+Kommentare erscheinen bei ihrem Original-Code. `c` öffnet **Kommentare** zum Bearbeiten/Löschen und zur Übergabe; die Bearbeitung selbst erfolgt inline, auch wenn der Original-Hunk inzwischen nicht mehr im Lesestream vorkommt. Die gespeicherte Sammlung bleibt im TUI-Speicher pro Projektverzeichnis und Ausgangs-Session erhalten, auch nach Panel-Schließen, Refresh, Vergleichswechsel oder Plugin-Reload. Beim Beenden der TUI wird sie verworfen; sie wird nicht auf Disk gespeichert. Noch nicht gespeicherte Entwürfe bleiben bei einem Diff-Refresh an ihrem Original-Hunk hängen, werden aber beim Schließen der Ansicht verworfen.
+
+Unter `c` → **Kommentare an Agent übergeben …** stehen beide Ziele zur Auswahl: **Aktuelle Unterhaltung** ist innerhalb einer Session der Standard; **Separate Review-Session** ist immer verfügbar und ohne Ausgangs-Session vorausgewählt. Die scrollbare Vorschau enthält alle Kommentare, Pfade, Zeilenbereiche und vollständigen Original-Hunks einschließlich Diff-Basis und Veraltet-Markierung. **Enter** bzw. **Kommentare senden** bestätigt die Übergabe, `Esc` bricht ab. Enter sendet nur in der Vorschau; im Lesestream klappt es weiterhin Code auf. Die OpenCode-2.4.1-TUI-API bietet keinen gezielten Composer-Entwurfszugriff: Dies sendet nach Bestätigung direkt **eine Chat-Nachricht**, nicht einen Entwurf. Läuft der Agent bereits, wird die Nachricht eingereiht statt seine Arbeit zu unterbrechen.
+
+Der Auftrag verlangt Review und Vorschläge, **keine Codeänderungen**. In der aktuellen Unterhaltung bleiben Historie, Agent und Berechtigungen aktiv; die Anweisung ist keine technische Schreibsperre. Eine separate Session übernimmt keine Chat-Historie, nutzt das gewählte Modell bzw. Projekt-Default und sperrt alle Tools; sie kann daher nur den beigefügten Code analysieren. Sie bleibt als normale Unterhaltung gespeichert und wird nach erfolgreicher Übergabe geöffnet, nicht wie die Walkthrough-Session gelöscht.
+
+Bei verändertem Code oder anderem Vergleich bleiben Kommentare an ihren Original-Hunks verankert und werden als veraltet gekennzeichnet; positionsabhängige Hunk-IDs werden nicht zum Neuverankern verwendet. Der Diff wird vor der Vorschau und direkt vor der Übergabe neu geprüft. Ändert er sich während der Vorschau, muss die Sammlung erneut geöffnet werden. Nur nach erfolgreicher Übergabe wird die gesendete Sammlung geleert. Bei Transportfehlern bleibt sie erhalten; vor erneutem Senden den genannten Chat auf möglicherweise bereits zugestellte Nachrichten prüfen.
+
+Bekannte Secret-Dateinamen dürfen lokal kommentiert werden, blockieren aber die Übergabe, bis die betreffenden Kommentare entfernt wurden. Secrets in anderen Dateien werden nicht erkannt. Das vollständige Nachrichtenbudget beträgt 60.000 Zeichen; zu große Sammlungen werden abgelehnt, niemals still gekürzt. Die Übergabe speichert Code und Kommentare als Chat-Nachricht und sendet sie an den Session-Provider; sie kann Modellkosten verursachen.
+
+**Original-Code nur einmal pro Hunk:** Die Nachricht enthält eine `comments`-Liste und eine `hunks`-Liste. Jeder Kommentar verweist mit `hunkId` auf genau einen vollständigen Original-Hunk. Mehrere Kommentare zur selben Stelle teilen diesen Code, behalten aber ihre eigenen Zeilenanker, Snapshots, Vergleiche und Veraltet-Markierungen. Unterschiedliche Code-Stände, Dateipfade oder Vollständigkeit werden nicht zusammengelegt. Die Vorschau zeigt Kommentaranzahl, Anzahl eindeutiger Hunks, Nachrichtenlänge und vermiedene doppelte Hunk-Übertragungen. Das 60.000-Zeichen-Budget wird erst nach der Deduplizierung geprüft; Code wird weiterhin nicht gekürzt.
 
 `s` sortiert auch bereits generierte Schritte: **Dateipfad** verwendet den alphabetisch ersten Pfad eines Schritts, **Änderungsumfang** dessen tatsächlich hinzugefügte/entfernte Hunk-Zeilen. Die Code-Ausschnitte innerhalb eines Schritts folgen derselben Sortierung. Erklärung und Anker bleiben unverändert; aufgeklappter Code und Gelesen-Markierungen bleiben erhalten. Ein manueller Sortierwechsel zeigt den Anfang des neu sortierten Streams.
 
@@ -139,14 +159,14 @@ Es ist also ein branchbezogener Merge-Base-Vergleich, kein direkter Vergleich de
 - Ohne KI wird ein sortierter Rohdiff mit eingeklappten Code-Stellen angezeigt; thematische Erklärungen entstehen erst nach `g`.
 - KI-Summaries sind Review-Hilfen, keine verifizierten Sicherheitsbefunde. Die Generierung kann Kosten verursachen und nutzt OpenCodes transiente Session-Generierung, ohne Chat-Nachrichten hinzuzufügen.
 - Die temporäre Session wird nach Erfolg, Fehler oder Abbruch gelöscht. Sie kann kurz in der Sessionliste erscheinen. Bei einem harten Prozessabbruch oder nicht erreichbarem Server kann sie zurückbleiben (Titel: `Guided Review (temporär)`).
-- Syntax-Highlighting verwendet OpenTUIs Sprachparser und die Syntaxfarben des OpenCode-Themes. Unbekannte Dateitypen bleiben lesbarer Klartext; Metadaten, Binärhinweise und unvollständige Hunks werden unverändert als Rohdiff dargestellt. Kein Inline-Kommentar-/Hunk-Workflow und keine Änderung am eingebauten Diff-Viewer.
+- Syntax-Highlighting verwendet OpenTUIs Sprachparser und die Syntaxfarben des OpenCode-Themes. Unbekannte Dateitypen bleiben lesbarer Klartext; Metadaten, Binärhinweise und unvollständige Hunks werden unverändert als Rohdiff dargestellt. Kommentare sind auf die separate `/hunk`-Ansicht beschränkt; keine Änderung am eingebauten Diff-Viewer.
 - Schriftart und Schriftgröße bestimmt das Terminal. Das Plugin verbessert die Texthierarchie mit Fettdruck, Abständen und begrenzter Zeilenbreite für Erklärungen, verändert aber keine Terminal- oder Desktop-Einstellungen.
 
 ## Datenschutz
 
 Vor jedem KI-Aufruf wird angezeigt, an welchen Provider/Modell die ausgewählten Diffs gesendet werden. Bekannte sensible Dateinamen (`.env*`, private Schlüssel, Credentials, Secrets-Verzeichnisse etc.) sind von der Generierung ausgeschlossen, bleiben aber lokal im Review sichtbar.
 
-**Das ist keine Inhaltsredaktion:** Ein Passwort in `src/config.ts` würde mitgesendet. Vorher den Diff prüfen. Die isolierte Session übernimmt keine bestehenden Chat-Nachrichten; OpenCode kann konfigurierte Projekt-/Agent-Anweisungen als Modellkontext hinzufügen. Diffs und generierte Texte werden nicht als Session-Nachrichten gespeichert; der Modellprovider kann seine eigene Aufbewahrungsrichtlinie haben. Das Plugin benutzt die bestehende authentifizierte OpenCode-Verbindung und braucht keinen eigenen API-Key.
+**Das ist keine Inhaltsredaktion:** Ein Passwort in `src/config.ts` würde mitgesendet. Vorher den Diff prüfen. Die isolierte Session übernimmt keine bestehenden Chat-Nachrichten; OpenCode kann konfigurierte Projekt-/Agent-Anweisungen als Modellkontext hinzufügen. Bei der Walkthrough-Generierung werden Diffs und generierte Texte nicht als Session-Nachrichten gespeichert; die Kommentarübergabe dagegen speichert Kommentare und Original-Code als Chat-Nachricht. Der Modellprovider kann seine eigene Aufbewahrungsrichtlinie haben. Das Plugin benutzt die bestehende authentifizierte OpenCode-Verbindung und braucht keinen eigenen API-Key.
 
 ## Entwicklung
 

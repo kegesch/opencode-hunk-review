@@ -19,6 +19,10 @@ src/
       view.tsx                  # User actions, diff selection and cancellable view lifecycle
       stream.tsx                # Reading/navigation/expanded-code state and cards
       ordering.ts               # Raw-file and thematic-step ordering
+      annotations.ts            # Original-evidence annotations, validated line ranges and feedback message
+      feedback.ts               # Queued chat handoff and persistent, tool-denied review sessions
+      feedback-preview.tsx      # Scrollable full-message preview and explicit send confirmation
+      comment-editor.tsx        # Inline multi-line hunk editor with isolated input mode and mouse focus
   shared/
     text.ts                     # Terminal-control sanitization
     ui/                         # Theme mapping and running-status indicator
@@ -48,6 +52,26 @@ and attempts deletion on success, failure and cancellation. A failed cleanup is 
 Hunk identities and code always come from the source diff. Model output supplies explanations and
 allowed anchor references, not executable code or trusted paths. Filename exclusions are **not**
 content-level secret redaction.
+
+Review annotations live in plugin memory, scoped by source session and project directory, and retain
+their original hunk, comparison and snapshot even across refreshes. Reload-local hunk aliases are never
+used to re-anchor comments. Line ranges must resolve to original old/new-side evidence. Handoff checks
+the diff before and after the preview, blocks known secret filenames and rejects oversized messages
+without clipping. Only successful admission clears sent annotations. Unlike walkthrough generation,
+feedback is a stored, queued session prompt: an existing chat keeps its history/permissions, while a
+new review session has no parent history, denies tools and is retained (including after transport errors).
+
+New comments target whole hunks through an inline editor, not a dialog or a keyboard hunk selector.
+Existing line-range anchors remain readable/editable. The native diff renderer has no public per-line
+hover/action slots, so no coordinate-derived line annotations are offered. An editor-specific input
+mode isolates typing from review and host shortcuts; mouse handlers stop bubbling to the panel and
+acquire textarea focus after mouse dispatch. Draft text survives diff refreshes without re-anchoring;
+if its hunk disappears, the editor remains inline above the stream, with the original evidence retained.
+
+Feedback serializes original hunks once per exact path/patch/completeness tuple. Comment records
+reference request-local evidence IDs and retain their own ranges, snapshots, comparisons and stale
+flags. Different revisions are never merged. The preview displays the number of comments, unique
+hunks and message characters; the lossless message is checked against its budget after deduplication.
 
 ## Packaging
 

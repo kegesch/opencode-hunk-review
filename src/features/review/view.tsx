@@ -1,8 +1,8 @@
 import { usePlugin } from "@opencode/plugin/tui"
 import type { PanelInput } from "@opencode/plugin/tui/context"
 import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
-import { fingerprint } from "../diff/model"
-import type { FileDiff } from "../diff/model"
+import { fingerprint, indexHunks } from "../diff/model"
+import type { FileDiff, Hunk } from "../diff/model"
 import { preparePrompt } from "../walkthrough/analysis"
 import type { Report } from "../walkthrough/model"
 import type { SortMode } from "./ordering"
@@ -13,6 +13,11 @@ import { generateWalkthrough } from "../walkthrough/walkthrough"
 import { TextAttributes } from "@opentui/core"
 import { reviewColors } from "../../shared/ui/appearance"
 import { RunningStatus } from "../../shared/ui/spinner"
+import { annotationAnchor, annotationStale, reviewMessage, sameEvidence } from "./annotations"
+import type { Annotation } from "./annotations"
+import { sendFeedback } from "./feedback"
+import { FeedbackPreview } from "./feedback-preview"
+import { CommentEditor } from "./comment-editor"
 
 const sortLabels = { guided: "Lesereihenfolge", path: "Dateipfad", impact: "Änderungsumfang" }
 type DiffMode = "working" | "branch" | "committed"
@@ -26,6 +31,11 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   const ctx = usePlugin()
   const colors = () => reviewColors(ctx.theme)
   const [prefs, savePrefs] = ctx.storage.store<{ sort: SortMode }>("preferences", { initial: { sort: "guided" } })
+  const [collection, updateCollection] = ctx.storage.memory<{ scopes: Record<string, Annotation[]> }>("annotations", { initial: { scopes: {} } })
+  const [sending, setSending] = createSignal(false)
+  const [editing, setEditing] = createSignal<Annotation>()
+  const [commentText, setCommentText] = createSignal("")
+  let editingKey = ""
   const [files, setFiles] = createSignal<FileDiff[]>([])
   const [report, setReport] = createSignal<Report>()
   // The diff a report was generated from, so it stays readable while the worktree changes.
@@ -63,6 +73,7 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   let diskController: AbortController | undefined
   let diskTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
+  let previewOpen = false
   const location = () => {
     const session = props.panel ? ctx.data.session.get(props.panel.sessionID) : undefined
     return session ? { directory: session.location.directory } : ctx.location ?? ctx.data.location.default()
@@ -71,6 +82,142 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
     const response = await ctx.client.vcs.diff({ location: location(), mode: mode(),
       ...(mode() !== "working" && base() ? { base: base() } : {}), context: 3, untracked: "files" }, { signal })
     return [...response.data]
+  }
+  const collectionKey = () => `${props.panel?.sessionID ?? ""}\n${location().directory ?? ""}`
+  const annotations = () => collection.scopes[collectionKey()] ?? []
+  const comparison = () => JSON.stringify({ mode: mode(), base: mode() === "working" ? undefined : base() })
+
+  function annotate(hunk: Hunk) {
+    if (sending() || disposed) return
+    if (editing()) return
+    editingKey = collectionKey()
+    setCommentText("")
+    setEditing({ id: crypto.randomUUID(), hunk: { ...hunk }, comment: "",
+      snapshot: reportBasis()?.snapshot ?? snapshot(), comparison: comparison() })
+  }
+
+  function editAnnotation(note: Annotation) {
+    if (sending() || editing() || disposed) return
+    editingKey = collectionKey()
+    setCommentText(note.comment)
+    setEditing({ ...note, hunk: { ...note.hunk } })
+  }
+
+  function removeAnnotation(note: Annotation) {
+    if (sending() || editing() || disposed) return
+    const key = collectionKey()
+    updateCollection((draft) => { draft.scopes[key] = (draft.scopes[key] ?? []).filter((entry) => entry.id !== note.id) })
+  }
+
+  function cancelComment() {
+    setEditing(undefined)
+    props.panel?.focus()
+  }
+
+  function saveComment(comment: string) {
+    const note = editing()
+    if (!note || disposed || editingKey !== collectionKey() || !comment.trim()) return
+    updateCollection((draft) => {
+      const notes = draft.scopes[editingKey] ??= []
+      const index = notes.findIndex((entry) => entry.id === note.id)
+      const saved = { ...note, comment: comment.trim() }
+      if (index < 0) notes.push(saved)
+      else notes[index] = saved
+    })
+    cancelComment()
+  }
+
+  const editor = createMemo(() => {
+    const annotation = editing()
+    return annotation ? { annotation, save: saveComment, cancel: cancelComment,
+      get value() { return commentText() }, change: setCommentText } : undefined
+  })
+  const editorInStream = () => {
+    const note = editing()
+    return !!note && indexHunks(reportBasis()?.files ?? files()).some((hunk) => sameEvidence(note.hunk, hunk))
+  }
+
+  async function manageAnnotations() {
+    if (sending() || editing()) return
+    const key = collectionKey()
+    selectionController?.abort()
+    const controller = selectionController = new AbortController()
+    const valid = () => !disposed && !controller.signal.aborted && key === collectionKey()
+    try {
+      const id = await ctx.ui.dialog.select({ title: `Kommentare · ${annotations().length}`, options: [
+        { title: "Kommentare an Agent übergeben …", value: "send", disabled: !annotations().length },
+        ...annotations().map((note) => ({ title: displayText(note.hunk.file), value: note.id,
+          description: displayText(`${annotationAnchor(note)} · ${note.comment}`), footer: annotationStale(note, files(), comparison()) || changedOnDisk() ? "Möglicherweise veraltet · Original-Code bleibt erhalten" : "Original-Code verankert" })),
+      ] })
+      if (!id || !valid()) return
+      if (id === "send") { await handoff(); return }
+      const note = annotations().find((note) => note.id === id)
+      if (!note) return
+      const action = await ctx.ui.dialog.select({ title: "Kommentar", options: [
+        { title: "Bearbeiten", value: "edit", description: displayText(note.comment) },
+        { title: "Entfernen", value: "delete" },
+      ] })
+      if (!action || !valid()) return
+      if (action === "delete") removeAnnotation(note)
+      else editAnnotation(note)
+    } catch (cause) { if (valid()) setError(errorMessage(cause)) }
+  }
+
+  async function handoff() {
+    if (sending() || editing() || !annotations().length) return
+    setSending(true)
+    setError("")
+    const key = collectionKey(), source = comparison(), directory = location().directory
+    const notes = annotations().map((note) => ({ ...note, hunk: { ...note.hunk } }))
+    selectionController?.abort()
+    const controller = selectionController = new AbortController()
+    const valid = () => !disposed && !controller.signal.aborted && key === collectionKey() && source === comparison()
+    try {
+      if (!directory) throw new Error("Kein Projektverzeichnis für die Review-Session verfügbar.")
+      const target = await ctx.ui.dialog.select({ title: "Review-Ziel", current: props.panel ? "current" : "new", options: [
+        { title: "Aktuelle Unterhaltung (Standard)", value: "current", disabled: !props.panel },
+        { title: "Separate Review-Session", value: "new", description: "Bleibt gespeichert · keine Chat-Historie · Tools gesperrt" },
+      ] })
+      if (!target || !valid()) return
+      const currentFiles = await readDiffs(controller.signal)
+      const hash = await fingerprint(currentFiles)
+      if (!valid()) return
+      setDiskSnapshot(hash)
+      const feedback = reviewMessage(notes, currentFiles, source)
+      const text = feedback.text
+      const selected = ctx.ui.model.current()
+      let model = target === "new" && selected ? { providerID: selected.providerID, id: selected.modelID, variant: selected.variant }
+        : target === "current" && props.panel ? ctx.data.session.get(props.panel.sessionID)?.model : undefined
+      if (target === "new" && !model) {
+        const response = await ctx.client.model.default({ location: { directory } }, { signal: controller.signal })
+        if (!valid()) return
+        if (!response.data) throw new Error("Kein Default-Modell für die Review-Session verfügbar.")
+        model = { providerID: response.data.providerID, id: response.data.id }
+      }
+      const modelLabel = model ? `${model.providerID}/${model.id}${model.variant ? ` · ${model.variant}` : ""}` : "Aktuelles Session-Modell / konfigurierter Default"
+      const accepted = await new Promise<boolean>((resolve) => {
+        previewOpen = true
+        ctx.ui.dialog.set({ size: "xlarge" })
+        ctx.ui.dialog.show(() => <FeedbackPreview feedback={feedback} model={modelLabel} target={target === "current" ? "Aktuelle Unterhaltung" : "Separate Review-Session"}
+          send={() => { resolve(true); ctx.ui.dialog.clear() }} cancel={() => ctx.ui.dialog.clear()} />,
+        () => { previewOpen = false; resolve(false) })
+      })
+      if (!accepted || !valid()) return
+      const finalHash = await fingerprint(await readDiffs(controller.signal))
+      if (!valid()) return
+      setDiskSnapshot(finalHash)
+      if (hash !== finalHash) throw new Error("Der Diff hat sich während der Vorschau geändert. Sammlung erneut öffnen und den neuen Stand prüfen.")
+      const sessionID = await sendFeedback(ctx.client, { directory, text,
+        sessionID: target === "current" ? props.panel?.sessionID : undefined,
+        model: target === "new" ? model : undefined,
+      })
+      const sent = new Set(notes.map((note) => note.id))
+      updateCollection((draft) => { draft.scopes[key] = (draft.scopes[key] ?? []).filter((note) => !sent.has(note.id)) })
+      if (!valid()) return
+      setNotice(`${notes.length} Kommentare als eine Nachricht übergeben (bei laufendem Agenten eingereiht).`)
+      if (target === "new") ctx.ui.router.navigate({ type: "session", sessionID })
+    } catch (cause) { if (valid()) setError(errorMessage(cause)) }
+    finally { if (!disposed) setSending(false) }
   }
 
   async function checkDisk() {
@@ -269,7 +416,9 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   const scope = createMemo(() => `${props.panel?.sessionID ?? ""}\n${location().directory ?? ""}`)
   createEffect(() => {
     scope()
+    setEditing(undefined)
     selectionController?.abort()
+    if (previewOpen) ctx.ui.dialog.clear()
     clearReport()
     setSnapshot("")
     setDiskSnapshot("")
@@ -284,6 +433,7 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   })
   onCleanup(() => {
     disposed = true
+    if (previewOpen) ctx.ui.dialog.clear()
     unsubscribe()
     clearTimeout(diskTimer)
     diskController?.abort()
@@ -292,12 +442,15 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
     selectionController?.abort()
   })
   ctx.keymap.layer(() => ({
+    enabled: () => !editing(),
     commands: [
       { id: "guided-review.sort", bind: "s", run: cycleSort },
       { id: "guided-review.refresh", bind: "r", run: refresh },
       { id: "guided-review.generate", bind: "g", run: generate },
       { id: "guided-review.mode", bind: "d", run: chooseMode },
       { id: "guided-review.base", bind: "b", run: chooseBase },
+      { id: "guided-review.annotations", bind: "c", run: manageAnnotations },
+      { id: "guided-review.send-feedback", run: handoff },
       { id: "guided-review.fullscreen", bind: "f", run: () => props.panel?.toggleFullscreen() },
       { id: "guided-review.close", bind: "escape", run: () => props.panel ? props.panel.close() : props.close?.() },
     ],
@@ -308,7 +461,7 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
       <box flexDirection="column" flexShrink={0} marginBottom={1} paddingX={2}
         backgroundColor={colors().card} border={["left"]} borderColor={colors().accent}>
         <text fg={colors().accent} attributes={TextAttributes.BOLD}
-          content={`Guided Review · ${files().length} Dateien · ${sortLabels[prefs.sort]}`} />
+          content={`Guided Review · ${files().length} Dateien · ${sortLabels[prefs.sort]} · ${annotations().length} Kommentare`} onMouseDown={() => void manageAnnotations()} />
         <text fg={colors().muted} content={`${modeLabels[mode()]}${mode() === "working" ? " inkl. untracked" : ` · Base: ${displayText(base() ?? "Repository automatisch")}`} · r neu laden`} />
         <Show when={staleNotice()}><text fg={colors().warning} bg={colors().warningBackground}>{staleNotice()}</text></Show>
         <Show when={loading()}><RunningStatus label="Diffs werden geladen …" /></Show>
@@ -316,11 +469,13 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
         <Show when={provisional()}><text fg={colors().warning} bg={colors().warningBackground}>Vorläufige Teilanalysen · weitere Ergebnisse folgen; Diff-Stand wird am Ende geprüft.</text></Show>
         <Show when={error()}><text fg={colors().error} bg={colors().errorBackground}>{error()}</text></Show>
         <Show when={notice()}><text fg={colors().info} bg={colors().infoBackground}>{notice()}</text></Show>
+        <Show when={sending()}><RunningStatus label="Review-Übergabe vorbereiten …" /></Show>
       </box>
-      <ReviewStream files={reportBasis()?.files ?? files()} report={report()} sort={prefs.sort} snapshot={reportBasis()?.snapshot ?? snapshot()} reviewRevision={reviewRevision()} />
+      <Show when={!editorInStream() ? editor() : undefined} keyed>{(draft) => <CommentEditor {...draft} />}</Show>
+      <ReviewStream files={reportBasis()?.files ?? files()} report={report()} sort={prefs.sort} snapshot={reportBasis()?.snapshot ?? snapshot()} reviewRevision={reviewRevision()} annotations={annotations()} annotate={annotate} editAnnotation={editAnnotation} removeAnnotation={removeAnnotation} editor={editor()} />
       <box flexDirection="column" flexShrink={0} marginTop={1} paddingX={1} backgroundColor={colors().card}>
         <text fg={colors().muted}><b>↑↓</b> Scrollen · <b>n/p</b> Aspekt · <b>Enter</b> Code · <b>e</b> Alles aufklappen · <b>Leertaste</b> Gelesen</text>
-        <text fg={colors().muted}><b>g</b> Walkthrough · <b>r</b> Aktualisieren · <b>d</b> Umfang · <b>b</b> Base · <b>s</b> Sortierung · <b>Esc</b> Zurück</text>
+        <text fg={colors().muted}><b>g</b> KI · <b>r</b> Aktualisieren · <b>d</b> Umfang · <b>b</b> Base · <b>s</b> Sortierung · <b>c</b> Kommentare · <b>Esc</b> Zurück</text>
         <Show when={props.panel}><text fg={colors().muted}>f Fullscreen / Seitenpanel</text></Show>
       </box>
     </box>

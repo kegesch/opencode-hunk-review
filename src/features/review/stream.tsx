@@ -10,18 +10,47 @@ import type { Observation, Report, WalkthroughStep } from "../walkthrough/model"
 import { displayText } from "../../shared/text"
 import { reviewColors } from "../../shared/ui/appearance"
 import { HunkDiff, HUNK_DISPLAY_LINES } from "../diff/hunk-diff"
+import { annotationAnchor, sameEvidence } from "./annotations"
+import type { Annotation } from "./annotations"
+import { CommentEditor } from "./comment-editor"
+import type { CommentEditorProps } from "./comment-editor"
 
 const observationLabels: Record<Observation["kind"], string> = {
   decision: "Entscheidung", cost: "Aufwand", limitation: "Einschränkung", asymmetry: "Unterschied zwischen Pfaden", unproven: "Nicht belegt",
 }
 
-function CodeExcerpt(props: { hunk: Hunk; open: boolean; toggle: () => void }) {
+type CommentActions = {
+  annotations?: Annotation[]
+  annotate?: (hunk: Hunk) => void
+  editAnnotation?: (note: Annotation) => void
+  removeAnnotation?: (note: Annotation) => void
+  editor?: CommentEditorProps
+}
+
+function CodeExcerpt(props: { hunk: Hunk; open: boolean; toggle: () => void } & CommentActions) {
   const ctx = usePlugin()
   const colors = () => reviewColors(ctx.theme)
   return (
     <box flexDirection="column" marginTop={1} flexShrink={0} backgroundColor={colors().background} paddingX={1}>
-      <text fg={colors().accent} onMouseDown={props.toggle}
-        content={`${props.open ? "▾" : "▸"} Code · ${displayText(props.hunk.file)} · ${props.hunk.newStart ? `+${props.hunk.newStart} / −${props.hunk.oldStart}` : "Metadaten"}`} />
+      <box flexDirection="row" flexShrink={0}>
+        <text fg={colors().accent} onMouseDown={props.toggle} flexGrow={1}
+          content={`${props.open ? "▾" : "▸"} Code · ${displayText(props.hunk.file)} · ${props.hunk.newStart ? `+${props.hunk.newStart} / −${props.hunk.oldStart}` : "Metadaten"}`} />
+        <Show when={props.annotate}><text fg={colors().accent} onMouseDown={(event) => event.stopPropagation()}
+          onMouseUp={(event) => { event.stopPropagation(); props.annotate?.(props.hunk) }}> [+ Kommentar] </text></Show>
+      </box>
+      <Show when={props.annotate}>
+        <Index each={props.annotations?.filter((note) => sameEvidence(note.hunk, props.hunk)) ?? []}>{(note) => (
+          <box flexDirection="column" flexShrink={0}>
+            <text fg={colors().info} content={displayText(`Kommentar · ${annotationAnchor(note())}: ${note().comment}`)} />
+            <box flexDirection="row" gap={2} flexShrink={0}>
+              <text fg={colors().accent} onMouseDown={(event) => event.stopPropagation()}
+                onMouseUp={(event) => { event.stopPropagation(); props.editAnnotation?.(note()) }}>[Bearbeiten]</text>
+              <text fg={colors().muted} onMouseDown={(event) => { event.stopPropagation(); props.removeAnnotation?.(note()) }}>[Entfernen]</text>
+            </box>
+          </box>
+        )}</Index>
+      </Show>
+      <Show when={props.editor && sameEvidence(props.editor.annotation.hunk, props.hunk) ? props.editor : undefined} keyed>{(editor) => <CommentEditor {...editor} />}</Show>
       <Show when={props.open}>
         <Show when={!props.hunk.complete}><text fg={colors().warning}>Unvollständiger Ausschnitt – nicht an die KI gesendet.</text></Show>
         <Show when={props.hunk.complete && props.hunk.patch.startsWith("@@ ")} fallback={
@@ -39,7 +68,7 @@ function CodeExcerpt(props: { hunk: Hunk; open: boolean; toggle: () => void }) {
   )
 }
 
-export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: SortMode; snapshot: string; reviewRevision?: number }) {
+export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: SortMode; snapshot: string; reviewRevision?: number } & CommentActions) {
   const ctx = usePlugin()
   const colors = () => reviewColors(ctx.theme)
   let scroll: ScrollBoxRenderable | undefined
@@ -111,7 +140,13 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
     previousSteps = next
     // Do not scroll/reset code or read state as new analyses arrive.
   })
-  ctx.keymap.layer(() => ({ commands: [
+  createEffect(() => {
+    const note = props.editor?.annotation
+    if (!note) return
+    if (uncovered().some((hunk) => sameEvidence(note.hunk, hunk))) setTailOpen(true)
+    queueMicrotask(() => scroll?.scrollChildIntoView("review-comment-input"))
+  })
+  ctx.keymap.layer(() => ({ enabled: () => !props.editor, commands: [
     { id: "guided-review.next", bind: "n", run: () => move(1) },
     { id: "guided-review.previous", bind: "p", run: () => move(-1) },
     { id: "guided-review.expand", bind: "enter", run: toggleCurrentCode },
@@ -155,7 +190,7 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
           )}</Index>
           <text marginTop={1} fg={read()[readKey(step())] ? colors().success : colors().muted}
             onMouseDown={() => markRead(readKey(step()))} content={`${read()[readKey(step())] ? "[✓]" : "[ ]"} Gelesen · zum Markieren klicken`} />
-          <Index each={step().hunks}>{(hunk) => <CodeExcerpt hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} />}</Index>
+          <Index each={step().hunks}>{(hunk) => <CodeExcerpt hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} annotations={props.annotations} annotate={props.annotate} editAnnotation={props.editAnnotation} removeAnnotation={props.removeAnnotation} editor={props.editor} />}</Index>
         </box>
       )}</Index>
       <Show when={!props.report}>
@@ -169,7 +204,7 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
             <Show when={generatedFile(file().file)}><text fg={colors().muted}>Generierte Datei: von KI-Generierung ausgeschlossen.</text></Show>
             <Show when={file().more}><text fg={colors().warning}>OpenCode liefert diese Datei nur teilweise.</text></Show>
             <Index each={allHunks().filter((hunk) => hunk.file === file().file)}>{(hunk) => (
-              <CodeExcerpt hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} />
+              <CodeExcerpt hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} annotations={props.annotations} annotate={props.annotate} editAnnotation={props.editAnnotation} removeAnnotation={props.removeAnnotation} editor={props.editor} />
             )}</Index>
             <Show when={!file().patch.trim()}><text fg={colors().muted}>Kein darstellbarer Text-Diff vorhanden.</text></Show>
           </box>
@@ -188,7 +223,7 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
                 <Show when={file().more}><text fg={colors().warning}>Unvollständiger Datei-Diff: vollständige Abdeckung ist nicht feststellbar.</text></Show>
                 <Show when={!file().patch.trim()}><text fg={colors().muted}>Kein darstellbarer Text-Diff vorhanden.</text></Show>
                 <Index each={uncovered().filter((hunk) => hunk.file === file().file)}>{(hunk) => (
-                  <CodeExcerpt hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} />
+                  <CodeExcerpt hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} annotations={props.annotations} annotate={props.annotate} editAnnotation={props.editAnnotation} removeAnnotation={props.removeAnnotation} editor={props.editor} />
                 )}</Index>
               </box>
             )}</Index>

@@ -51,6 +51,14 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     },
     // asd
     storage: {
+      memory: (_key: string, options: { initial: object }) => {
+        const [store, setStore] = createStore(options.initial)
+        return [store, (update: (draft: object) => void) => {
+          const draft = JSON.parse(JSON.stringify(store))
+          update(draft)
+          setStore(draft)
+        }]
+      },
       store: (_key: string, options: { initial: object }) => {
         const [store, setStore] = createStore(options.initial)
         return [store, async (update: (draft: object) => void) => {
