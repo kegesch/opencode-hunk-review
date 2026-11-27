@@ -54,7 +54,7 @@ describe("model boundary", () => {
   test("analysis and synthesis request concise Markdown without translating technical names", () => {
     for (const synthesis of [false, true]) {
       const prompt = walkthroughPrompt("[]", "Deutsch", 4, synthesis)
-      expect(prompt).toContain("2–4 short Markdown bullets")
+      expect(prompt).toContain("one bullet can be enough")
       expect(prompt).toContain('starting with "- "')
       expect(prompt).toContain("newlines escaped as \\n")
       expect(prompt).toContain("inline code backticks, e.g. `sessionID`")
@@ -63,6 +63,22 @@ describe("model boundary", () => {
       expect(prompt).toContain("Keep established technical terms in their original form")
       expect(prompt).not.toContain("Plain text only")
       expect(prompt).not.toContain("2–4 sentences")
+      expect(prompt).not.toContain("2–4 short Markdown bullets")
+    }
+  })
+  test("analysis and synthesis scale explanations to meaningful changes instead of hunk quotas", () => {
+    for (const synthesis of [false, true]) {
+      const prompt = walkthroughPrompt("[]", "Deutsch", 100, synthesis)
+      expect(prompt).toContain("100 hunks; this is an evidence count, not a step target")
+      expect(prompt).toContain("Choose the number of steps by distinct meaningful changes")
+      expect(prompt).toContain("Group repeated adaptations to the same change into one step")
+      expect(prompt).toContain("Mechanical follow-up changes belong with the change they support")
+      expect(prompt).toContain("A simple change needs only one short bullet")
+      expect(prompt).toContain("add bullets only for distinct relevant effects or non-obvious connections")
+      expect(prompt).toContain("Do not restate the same fact for production code and its tests")
+      expect(prompt).toContain("Do not describe unchanged behavior unless it resolves a concrete ambiguity")
+      expect(prompt).toContain("Do not inflate a constructor or mock adaptation")
+      expect(prompt).not.toContain("Aim for about")
     }
   })
   test("Markdown bullets and exact technical names survive report parsing", () => {
