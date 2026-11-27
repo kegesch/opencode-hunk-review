@@ -1,6 +1,6 @@
 import { usePlugin } from "@opencode/plugin/tui"
 import type { PanelInput } from "@opencode/plugin/tui/context"
-import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { fingerprint } from "../diff/model"
 import type { FileDiff } from "../diff/model"
 import { preparePrompt } from "../walkthrough/analysis"
@@ -28,6 +28,8 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   const [prefs, savePrefs] = ctx.storage.store<{ sort: SortMode }>("preferences", { initial: { sort: "guided" } })
   const [files, setFiles] = createSignal<FileDiff[]>([])
   const [report, setReport] = createSignal<Report>()
+  // The diff a report was generated from, so it stays readable while the worktree changes.
+  const [reportBasis, setReportBasis] = createSignal<{ snapshot: string; files: FileDiff[] }>()
   const [provisional, setProvisional] = createSignal(false)
   const [reviewRevision, setReviewRevision] = createSignal(0)
   const [busy, setBusy] = createSignal(false)
@@ -35,12 +37,31 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal("")
   const [notice, setNotice] = createSignal("")
+  // snapshot is the loaded diff, diskSnapshot the latest known state of the worktree.
   const [snapshot, setSnapshot] = createSignal("")
+  const [diskSnapshot, setDiskSnapshot] = createSignal("")
   const [mode, setMode] = createSignal<DiffMode>("working")
   const [base, setBase] = createSignal<string>()
+  // Cleared together with the report. Reading report() here would reset the stream on every partial result.
+  const clearReport = () => {
+    setReport(undefined)
+    setReportBasis(undefined)
+  }
+  const changedOnDisk = () => !!diskSnapshot() && diskSnapshot() !== snapshot()
+  const outdated = () => {
+    const basis = reportBasis()
+    return !!report() && !!basis && !!diskSnapshot() && basis.snapshot !== diskSnapshot()
+  }
+  const staleNotice = () => {
+    if (changedOnDisk()) return `Dateien haben sich geändert · r neu laden${report() ? " · g neu generieren" : ""}`
+    if (outdated()) return "Walkthrough basiert auf einem älteren Diff-Stand · g neu generieren"
+    return ""
+  }
   let loadController: AbortController | undefined
   let generationController: AbortController | undefined
   let selectionController: AbortController | undefined
+  let diskController: AbortController | undefined
+  let diskTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   const location = () => {
     const session = props.panel ? ctx.data.session.get(props.panel.sessionID) : undefined
@@ -52,11 +73,29 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
     return [...response.data]
   }
 
+  async function checkDisk() {
+    diskController?.abort()
+    const controller = diskController = new AbortController()
+    try {
+      const hash = await fingerprint(await readDiffs(controller.signal))
+      if (!controller.signal.aborted && !disposed) setDiskSnapshot(hash)
+    } catch {
+      // The next file event or an explicit reload checks again.
+    }
+  }
+
+  function scheduleDiskCheck() {
+    clearTimeout(diskTimer)
+    diskTimer = setTimeout(() => void checkDisk(), 400)
+  }
+
   async function refresh() {
     loadController?.abort()
     generationController?.abort()
+    diskController?.abort()
+    clearTimeout(diskTimer)
     if (provisional()) {
-      setReport(undefined)
+      clearReport()
       setProvisional(false)
       setNotice("Generierung abgebrochen. Vorläufige Teilanalysen wurden verworfen.")
     }
@@ -69,11 +108,8 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
       const next = await readDiffs(controller.signal)
       const hash = await fingerprint(next)
       if (controller.signal.aborted || disposed) return
-      if (snapshot() && snapshot() !== hash) {
-        setReport(undefined)
-        setNotice("Änderungsstand aktualisiert. Alte KI-Summaries wurden verworfen.")
-      }
       setSnapshot(hash)
+      setDiskSnapshot(hash)
       setFiles(next)
     } catch (cause) {
       if (!controller.signal.aborted && !disposed) setError(errorMessage(cause))
@@ -84,11 +120,13 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
 
   async function generate() {
     if (busy() || loading()) return
+    if (changedOnDisk()) await refresh()
     const initialHash = snapshot()
+    const basisFiles = files()
     const initialSession = props.panel?.sessionID
     let prepared: ReturnType<typeof preparePrompt>
     try {
-      prepared = preparePrompt(files(), typeof ctx.options.language === "string" ? ctx.options.language : "Deutsch")
+      prepared = preparePrompt(basisFiles, typeof ctx.options.language === "string" ? ctx.options.language : "Deutsch")
     } catch (cause) {
       setError(errorMessage(cause))
       return
@@ -115,7 +153,7 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
       const directory = location().directory
       if (!directory) throw new Error("Kein Projektverzeichnis für die Generierung verfügbar.")
       const chosenModel = { providerID: model.providerID, id: model.modelID, variant: model.variant }
-      setReport(undefined)
+      clearReport()
       setNotice("")
       setReviewRevision((value) => value + 1)
       const result = await generateWalkthrough(prepared,
@@ -126,29 +164,24 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
           if (controller.signal.aborted || disposed || generationController !== controller
             || props.panel?.sessionID !== initialSession) return
           setProvisional(true)
+          setReportBasis((basis) => basis?.snapshot === initialHash ? basis : { snapshot: initialHash, files: basisFiles })
           setReport(partialReport)
         })
       const nextReport = result.report
       setProgress("Änderungsstand prüfen …")
-      // Partial analyses refer to the loaded snapshot. Validate it before finalizing.
+      // A changed diff only marks the finished report as outdated; it stays readable.
       const current = await readDiffs(controller.signal)
       const hash = await fingerprint(current)
       if (controller.signal.aborted || disposed || props.panel?.sessionID !== initialSession) return
-      if (hash !== initialHash) {
-        setFiles(current)
-        setSnapshot(hash)
-        setReport(undefined)
-        setProvisional(false)
-        setNotice("Dateien haben sich während der Generierung geändert. Bitte erneut generieren.")
-        return
-      }
+      setDiskSnapshot(hash)
+      setReportBasis((basis) => basis?.snapshot === initialHash ? basis : { snapshot: initialHash, files: basisFiles })
       setReport(nextReport)
       setProvisional(false)
       setNotice(`${result.combined ? "KI-Walkthrough" : "Teilanalysen ohne gemeinsame KI-Zusammenführung"} · ${result.requests} Requests · ${nextReport.steps.length} Aspekte · ${nextReport.steps.reduce((count, step) => count + step.hunks.length, 0)}/${prepared.hunks.length} gesendete Code-Stellen erklärt`)
     } catch (cause) {
       if (!controller.signal.aborted && !disposed) {
         if (provisional()) {
-          setReport(undefined)
+          clearReport()
           setProvisional(false)
           setNotice("Generierung fehlgeschlagen. Vorläufige Teilanalysen wurden verworfen.")
         }
@@ -169,8 +202,9 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
   }
 
   function comparisonChanged() {
-    setReport(undefined)
+    clearReport()
     setSnapshot("")
+    setDiskSnapshot("")
     setFiles([])
     setNotice("Vergleich geändert. KI-Summaries wurden zurückgesetzt.")
     void refresh()
@@ -231,20 +265,28 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
     }
   }
 
+  // Only a real change of session or directory resets the review. Session updates such as a sent prompt do not.
+  const scope = createMemo(() => `${props.panel?.sessionID ?? ""}\n${location().directory ?? ""}`)
   createEffect(() => {
-    props.panel?.sessionID
-    location().directory
+    scope()
     selectionController?.abort()
-    setReport(undefined)
+    clearReport()
     setSnapshot("")
+    setDiskSnapshot("")
     setFiles([])
     setNotice("")
     setMode("working")
     setBase(undefined)
     untrack(() => { void refresh() })
   })
+  const unsubscribe = ctx.data.on("filesystem.changed", () => {
+    if (!disposed) scheduleDiskCheck()
+  })
   onCleanup(() => {
     disposed = true
+    unsubscribe()
+    clearTimeout(diskTimer)
+    diskController?.abort()
     loadController?.abort()
     generationController?.abort()
     selectionController?.abort()
@@ -268,13 +310,14 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
         <text fg={colors().accent} attributes={TextAttributes.BOLD}
           content={`Guided Review · ${files().length} Dateien · ${sortLabels[prefs.sort]}`} />
         <text fg={colors().muted} content={`${modeLabels[mode()]}${mode() === "working" ? " inkl. untracked" : ` · Base: ${displayText(base() ?? "Repository automatisch")}`} · r neu laden`} />
+        <Show when={staleNotice()}><text fg={colors().warning} bg={colors().warningBackground}>{staleNotice()}</text></Show>
         <Show when={loading()}><RunningStatus label="Diffs werden geladen …" /></Show>
         <Show when={busy()}><RunningStatus label="KI-Walkthrough läuft" message={progress()} /></Show>
         <Show when={provisional()}><text fg={colors().warning} bg={colors().warningBackground}>Vorläufige Teilanalysen · weitere Ergebnisse folgen; Diff-Stand wird am Ende geprüft.</text></Show>
         <Show when={error()}><text fg={colors().error} bg={colors().errorBackground}>{error()}</text></Show>
         <Show when={notice()}><text fg={colors().info} bg={colors().infoBackground}>{notice()}</text></Show>
       </box>
-      <ReviewStream files={files()} report={report()} sort={prefs.sort} snapshot={snapshot()} reviewRevision={reviewRevision()} />
+      <ReviewStream files={reportBasis()?.files ?? files()} report={report()} sort={prefs.sort} snapshot={reportBasis()?.snapshot ?? snapshot()} reviewRevision={reviewRevision()} />
       <box flexDirection="column" flexShrink={0} marginTop={1} paddingX={1} backgroundColor={colors().card}>
         <text fg={colors().muted}><b>↑↓</b> Scrollen · <b>n/p</b> Aspekt · <b>Enter</b> Code · <b>e</b> Alles aufklappen · <b>Leertaste</b> Gelesen</text>
         <text fg={colors().muted}><b>g</b> Walkthrough · <b>r</b> Aktualisieren · <b>d</b> Umfang · <b>b</b> Base · <b>s</b> Sortierung · <b>Esc</b> Zurück</text>

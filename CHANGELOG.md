@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Walkthroughs survive prompts, session updates and file changes. A warning shows whether to reload (`r`) or regenerate (`g`).
+
 ## 0.1.0 — 2026-11-26
 
 First installable terminal MVP for OpenCode V2.4.1.

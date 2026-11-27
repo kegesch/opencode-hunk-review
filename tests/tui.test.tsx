@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { PluginContextProvider } from "@opencode/plugin/tui"
 import type { Context, PanelInput } from "@opencode/plugin/tui/context"
 import { testRender } from "@opentui/solid"
+import { createSignal } from "solid-js"
 import { createStore } from "solid-js/store"
 import plugin from "../src/tui"
 import { themeFixture } from "./theme-fixture"
@@ -34,11 +35,21 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
   let createdSessions = 0
   let removedSessions = 0
   let confirmationMessage = ""
+  // Any session update (for example a sent prompt) must not reset the review.
+  const [sessionVersion, setSessionVersion] = createSignal(0)
+  const fileListeners: (() => void)[] = []
   const ctx = {
     options: {},
     location: { directory: "/fixture" },
     theme: themeFixture("dark"),
-    data: { session: { get: () => ({ location: { directory: "/fixture" } }) } },
+    data: {
+      session: { get: () => { sessionVersion(); return { location: { directory: "/fixture" } } } },
+      on: (type: string, handler: () => void) => {
+        if (type === "filesystem.changed") fileListeners.push(handler)
+        return () => {}
+      },
+    },
+    // asd
     storage: {
       store: (_key: string, options: { initial: object }) => {
         const [store, setStore] = createStore(options.initial)
@@ -130,6 +141,9 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     expect(view.captureCharFrame()).toContain("Schritt 1/2 · Authentifizierung und Vertrag")
     expect(view.captureCharFrame()).toContain("Schritt 2/2 · Abmelden")
     expect(view.captureCharFrame()).not.toContain("+ new auth")
+    setSessionVersion((value) => value + 1)
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("Token-Erneuerung erklärt")
     commands.get("guided-review.expand")?.()
     await view.waitForFrame((frame) => frame.includes("+ new auth"))
     expect(view.captureCharFrame()).toContain("+ new")
@@ -148,17 +162,22 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     await view.waitForFrame((frame) => frame.includes("+ new extra"))
     commands.get("guided-review.expand-all")?.()
     await view.waitForFrame((frame) => !frame.includes("+ new extra"))
+    // A file change only warns; the finished walkthrough stays readable until it is reloaded or regenerated.
     currentSource = [{ ...source[0], patch: "changed" }]
+    for (const listener of fileListeners) listener()
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await view.waitForFrame((frame) => frame.includes("Dateien haben sich geändert · r neu laden"))
+    expect(view.captureCharFrame()).toContain("Schritt 1/2 · Authentifizierung und Vertrag")
     await commands.get("guided-review.refresh")?.()
-    await view.waitForFrame((frame) => frame.includes("Alte KI-Summaries wurden verworfen"))
-    expect(view.captureCharFrame()).not.toContain("Token-Erneuerung erklärt")
+    await view.waitForFrame((frame) => frame.includes("älteren Diff-Stand · g neu generieren"))
+    expect(view.captureCharFrame()).toContain("Schritt 1/2 · Authentifizierung und Vertrag")
 
     currentSource = source
     await commands.get("guided-review.refresh")?.()
     changeDuringGeneration = true
     await commands.get("guided-review.generate")?.()
-    await view.waitForFrame((frame) => frame.includes("während der Generierung geändert"))
-    expect(view.captureCharFrame()).not.toContain("Token-Erneuerung erklärt")
+    await view.waitForFrame((frame) => frame.includes("Dateien haben sich geändert · r neu laden · g neu generieren"))
+    expect(view.captureCharFrame()).toContain("Schritt 1/2 · Authentifizierung und Vertrag")
 
     changeDuringGeneration = false
     let release!: () => void
@@ -300,12 +319,12 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     expect(standalone.captureCharFrame()).not.toContain("Teilabschnitt")
     generationResponse = validResponse
 
-    // A changed worktree invalidates partial results at completion as well.
+    // A worktree change during generation keeps the finished walkthrough and warns about it.
     pauseGeneration = undefined
     changeDuringGeneration = true
     await commands.get("guided-review.generate")?.()
-    await standalone.waitForFrame((frame) => frame.includes("während der Generierung geändert"))
-    expect(standalone.captureCharFrame()).not.toContain("Teilabschnitt")
+    await standalone.waitForFrame((frame) => frame.includes("Dateien haben sich geändert"))
+    expect(standalone.captureCharFrame()).toContain("Teilabschnitt")
     expect(standalone.captureCharFrame()).not.toContain("Vorläufige Teilanalysen")
     expect(createdSessions).toBe(removedSessions)
     commands.get("guided-review.close")?.()
