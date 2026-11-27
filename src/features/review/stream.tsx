@@ -9,6 +9,7 @@ import type { SortMode } from "./ordering"
 import type { Observation, Report, WalkthroughStep } from "../walkthrough/model"
 import { displayText } from "../../shared/text"
 import { reviewColors } from "../../shared/ui/appearance"
+import { ReviewMarkdown } from "../../shared/ui/markdown"
 import { HunkDiff, HUNK_DISPLAY_LINES } from "../diff/hunk-diff"
 import { annotationAnchor, sameEvidence } from "./annotations"
 import type { Annotation } from "./annotations"
@@ -169,7 +170,7 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
         <box id="review-overview" flexDirection="column" flexShrink={0} marginBottom={1} paddingX={2}
           backgroundColor={colors().card} border={["left"]} borderColor={colors().accent}>
           <text fg={colors().accent} attributes={TextAttributes.BOLD}>Überblick</text>
-          <text fg={colors().text} maxWidth={100} content={props.report?.overview} />
+          <ReviewMarkdown content={props.report?.overview ?? ""} />
           <text fg={colors().muted} marginTop={1}
             content={`${steps().length} Aspekte · ${covered().size}/${allHunks().length} Code-Stellen erklärt`} />
           <text fg={colors().success} content={`${readProgress()}  ${readCount()}/${steps().length} Schritte gelesen`} />
@@ -179,13 +180,13 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
         <box id={`review-section-${i}`} flexDirection="column" flexShrink={0} marginBottom={1} paddingX={1}
           backgroundColor={colors().card} border borderStyle="rounded"
           borderColor={active() === i ? colors().accent : colors().border} onMouseDown={() => setActive(i)}>
-          <text fg={active() === i ? colors().accent : colors().text} attributes={TextAttributes.BOLD}
+          <ReviewMarkdown fg={active() === i ? colors().accent : colors().text} bold
             content={`Schritt ${i + 1}/${steps().length} · ${step().title}${step().importance === "critical" ? " · Zentraler Aspekt" : step().importance === "context" ? " · Kontext" : ""}`} />
-          <text fg={colors().text} maxWidth={100} marginTop={1} content={step().prose} />
+          <ReviewMarkdown marginTop={1} content={step().prose} />
           <Index each={step().observations}>{(observation) => (
             <box flexDirection="column" flexShrink={0} marginTop={1} paddingX={1}
               backgroundColor={colors().inset} border={["left"]} borderColor={colors().border}>
-              <text fg={colors().muted} maxWidth={100} content={`${observationLabels[observation().kind]}: ${observation().note}`} />
+              <ReviewMarkdown fg={colors().muted} content={`${observationLabels[observation().kind]}: ${observation().note}`} />
             </box>
           )}</Index>
           <text marginTop={1} fg={read()[readKey(step())] ? colors().success : colors().muted}

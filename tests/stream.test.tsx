@@ -12,6 +12,48 @@ import type { SortMode } from "../src/features/review/ordering"
 import { ReviewStream } from "../src/features/review/stream"
 import { themeFixture } from "./theme-fixture"
 
+test("walkthrough Markdown renders lists, emphasis and inline code across live updates", async () => {
+  const [theme, setTheme] = createSignal(themeFixture("dark"))
+  const ctx = { get theme() { return theme() }, keymap: { layer: () => {} } } as unknown as Context
+  const files: FileDiff[] = [{ file: "src/auth.ts", patch: "@@ -1 +1 @@\n-old\n+new",
+    additions: 1, deletions: 1, status: "modified" }]
+  const hunks = indexHunks(files)
+  const first: WalkthroughStep = { id: "step-1", title: "`preparePrompt()`",
+    prose: "- **Batches** werden erstellt.\n- `sessionID` bleibt unverändert.", hunks,
+    importance: "normal", observations: [{ kind: "limitation", note: "`AbortSignal` bleibt lokal." }] }
+  const [report, setReport] = createSignal<Report>({ overview: "- `src/auth.ts` nutzt den neuen Ablauf.", steps: [first] })
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} report={report()} sort="guided" snapshot="same" /></PluginContextProvider>
+  ), { width: 100, height: 40 })
+  try {
+    for (const mode of ["dark", "light"] as const) {
+      setTheme(themeFixture(mode))
+      await view.flush()
+      const frame = view.captureCharFrame()
+      expect(frame).toContain("src/auth.ts")
+      expect(frame).toContain("Schritt 1/1 · preparePrompt()")
+      expect(frame).toContain("Batches werden erstellt.")
+      expect(frame).toContain("sessionID bleibt unverändert.")
+      expect(frame).toContain("Einschränkung: AbortSignal bleibt lokal.")
+      expect(frame).not.toContain("`")
+      expect(frame).not.toContain("**")
+      const spans = view.captureSpans().lines.flatMap((line) => line.spans)
+      expect(spans.find((span) => span.text.includes("Batches"))!.attributes & TextAttributes.BOLD).toBe(TextAttributes.BOLD)
+      expect(spans.find((span) => span.text.includes("sessionID"))!.fg.equals(RGBA.fromHex(theme().syntax.string))).toBe(true)
+    }
+    setReport({ overview: "- **Aktualisiert**", steps: [{ ...first, prose: "- `cleanup()` nutzt ein frisches Signal." }] })
+    view.resize(52, 40)
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("Aktualisiert")
+    expect(view.captureCharFrame()).toContain("cleanup() nutzt ein frisches Signal.")
+    expect(view.captureCharFrame()).not.toContain("sessionID")
+    const scroll = view.renderer.root.getChildren()[0] as ScrollBoxRenderable
+    expect(scroll.scrollWidth).toBeLessThanOrEqual(52)
+  } finally {
+    await view.dispose()
+  }
+})
+
 test("appending analyses preserves scroll, active step, expanded code and read state", async () => {
   const commands = new Map<string, () => unknown>()
   const ctx = {
@@ -24,7 +66,7 @@ test("appending analyses preserves scroll, active step, expanded code and read s
     patch: `@@ -1 +1 @@\n-old\n+${file}`, additions: 1, deletions: 1, status: "modified" }))
   const hunks = indexHunks(files)
   const makeStep = (index: number): WalkthroughStep => ({ id: `step-${index + 1}`, title: `Aspekt ${index + 1}`,
-    prose: Array.from({ length: 6 }, (_, line) => `Erklärung ${index + 1}, Zeile ${line + 1}`).join("\n"),
+    prose: Array.from({ length: 6 }, (_, line) => `- Erklärung ${index + 1}, Zeile ${line + 1}`).join("\n"),
     hunks: [hunks[index]], importance: "normal", observations: [] })
   const first = makeStep(0)
   const second = makeStep(1)

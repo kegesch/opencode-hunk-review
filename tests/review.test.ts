@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { category, fingerprint, generatedFile, indexHunks, sensitiveFile } from "../src/features/diff/model"
 import type { FileDiff } from "../src/features/diff/model"
-import { parseReport, preparePrompt } from "../src/features/walkthrough/analysis"
+import { parseReport, preparePrompt, walkthroughPrompt } from "../src/features/walkthrough/analysis"
 import type { WalkthroughStep } from "../src/features/walkthrough/model"
 import { sortFiles, sortSteps } from "../src/features/review/ordering"
 import { displayText } from "../src/shared/text"
@@ -51,6 +51,30 @@ test("walkthrough sorting changes group and excerpt order without changing the A
 })
 
 describe("model boundary", () => {
+  test("analysis and synthesis request concise Markdown without translating technical names", () => {
+    for (const synthesis of [false, true]) {
+      const prompt = walkthroughPrompt("[]", "Deutsch", 4, synthesis)
+      expect(prompt).toContain("2–4 short Markdown bullets")
+      expect(prompt).toContain('starting with "- "')
+      expect(prompt).toContain("newlines escaped as \\n")
+      expect(prompt).toContain("inline code backticks, e.g. `sessionID`")
+      expect(prompt).toContain("Write explanatory text in Deutsch")
+      expect(prompt).toContain("NEVER translate, localize, or respell code identifiers")
+      expect(prompt).toContain("Keep established technical terms in their original form")
+      expect(prompt).not.toContain("Plain text only")
+      expect(prompt).not.toContain("2–4 sentences")
+    }
+  })
+  test("Markdown bullets and exact technical names survive report parsing", () => {
+    const overview = "- `sessionID` bleibt unverändert.\n- Cleanup nutzt ein frisches Signal."
+    const prose = "- `preparePrompt()` erstellt Batches.\n- `src/auth.ts` bleibt als Code-Anker erhalten."
+    const note = "`AbortSignal` gilt nur für die Generierung."
+    const report = parseReport(JSON.stringify({ overview, steps: [{ ...step("h1"), prose,
+      observations: [{ kind: "limitation", note }] }] }), [diff("src/auth.ts")])
+    expect(report.overview).toBe(overview)
+    expect(report.steps[0].prose).toBe(prose)
+    expect(report.steps[0].observations[0].note).toBe(note)
+  })
   test("secret file names are excluded", () => {
     for (const path of [".env", ".env.local", "config/.env.prod", "server.key", "credentials.json", "id_rsa", ".npmrc", "secrets/token.txt"]) expect(sensitiveFile(path)).toBe(true)
     expect(sensitiveFile("src/environment.ts")).toBe(false)

@@ -25,7 +25,7 @@ src/
       comment-editor.tsx        # Inline multi-line hunk editor with isolated input mode and mouse focus
   shared/
     text.ts                     # Terminal-control sanitization
-    ui/                         # Theme mapping and running-status indicator
+    ui/                         # Theme mapping, Markdown rendering and running-status indicator
 ```
 
 ## Dependencies
