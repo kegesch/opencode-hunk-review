@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.4 — 2026-11-30
+
+- fix: recognize .NET tests and data model paths
+- fix(sandbox): follow main for plugin updates
+
 ## 0.1.3 — 2026-11-30
 
 - fix: simplify review hunk headers and hide redundant metadata
