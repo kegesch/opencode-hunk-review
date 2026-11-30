@@ -9,6 +9,23 @@ function compareVersions(a: number[], b: number[]): number {
   return a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!
 }
 
+export function prepareSandboxRelease(spec: string, tag: string): string {
+  if (!tag.startsWith("v") || !stableVersion(tag.slice(1))) throw new Error(`Invalid sandbox release tag: ${tag}`)
+  const versions = [...spec.matchAll(/^version:[ \t]+([^\s]+)[ \t]*\r?$/gm)]
+  const version = versions.length === 1 ? stableVersion(versions[0]![1]!) : undefined
+  if (!version) throw new Error("Sandbox kit must have exactly one stable version")
+  const pinPattern = /github:kegesch\/opencode-hunk-review#v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?=["'\s])/g
+  const pins = [...spec.matchAll(pinPattern)]
+  if (pins.length !== 1) throw new Error("Sandbox kit must have exactly one pinned plugin release")
+  const pin = `github:kegesch/opencode-hunk-review#${tag}`
+  if (pins[0]![0] === pin) return spec
+  const next = [version[0]!, version[1]!, version[2]! + 1]
+  if (!next.every(Number.isSafeInteger)) throw new Error("Next sandbox kit version is too large")
+  return spec
+    .replace(/^(version:[ \t]+)[^\s]+/m, (_, prefix: string) => `${prefix}${next.join(".")}`)
+    .replace(pinPattern, pin)
+}
+
 export function prepareRelease(input: {
   manifest: string
   changelog: string
@@ -71,7 +88,10 @@ if (import.meta.main) {
     date: new Date().toISOString().slice(0, 10),
     summary,
   })
+  const sandboxPath = "sandbox/opencode-hunk-review/spec.yaml"
+  const sandbox = prepareSandboxRelease(await Bun.file(sandboxPath).text(), result.tag)
   await Bun.write("package.json", result.manifest)
   await Bun.write("CHANGELOG.md", result.changelog)
+  await Bun.write(sandboxPath, sandbox)
   console.log(result.tag)
 }

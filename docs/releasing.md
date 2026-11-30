@@ -12,9 +12,12 @@ The automatic release job:
    in `package.json` is respected, so maintainers can choose a minor or major release.
 3. Moves `CHANGELOG.md`'s `Unreleased` notes into the new version entry, falling back to commit subjects
    since the previous stable tag when there are no pending notes.
+   Updates the plugin pin in `sandbox/opencode-hunk-review/spec.yaml` to the new tag and increments
+   the independent kit patch version when the pin changes.
 4. Repeats all checks against the versioned package and creates its tarball.
-5. Atomically pushes a release commit updating `package.json` and `CHANGELOG.md` to `main`, together
-   with its annotated tag, then publishes a GitHub release with the tarball and SHA-256 checksum.
+5. Atomically pushes a release commit updating `package.json`, `CHANGELOG.md` and the sandbox
+   descriptor to `main`, together with its annotated tag, then publishes a GitHub release with
+   the tarball and SHA-256 checksum.
 
 The release commit uses `[skip ci]`. GitHub's built-in Actions token does not trigger another workflow
 for its own pushes, so publication runs directly in the same workflow rather than relying on the tag
@@ -28,12 +31,13 @@ the workflow does not bypass or modify those rules.
 
 ### Manual releases and recovery
 
-Manual `v*` tag pushes still publish releases. Update the package version and changelog entry first,
+Manual `v*` tag pushes still publish releases. Update the package version, changelog entry and sandbox
+plugin pin (with its own kit version bump) first,
 validate with `bun run check:release v0.1.0` (substitute the version), and push an annotated tag.
 If publication fails after the automatic commit/tag push, rerun **Release** manually with that existing
 tag. Do not rerun automatic version preparation to repair a published tag.
 
-The release workflow verifies tag/version/changelog alignment. Manual retries with an existing tag
+The release workflow verifies tag/version/changelog alignment and the sandbox plugin pin. Manual retries with an existing tag
 upload the assets again without moving the tag.
 
 Users install directly from the public repository:

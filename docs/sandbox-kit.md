@@ -1,7 +1,7 @@
 # Docker Sandboxes kit v3
 
 `sandbox/opencode-hunk-review/spec.yaml` is a **v3 mixin** requiring the `opencode` workload.
-It installs `github:kegesch/opencode-hunk-review#v0.1.0` as the sandbox's `agent` user using
+It installs the plugin release pinned in the descriptor as the sandbox's `agent` user using
 `opencode plugin add`. OpenCode recognizes the TUI-only export and updates that user's
 `cli.json`, preserving other settings. The host's OpenCode configuration is not changed.
 
@@ -32,8 +32,9 @@ OpenCode plugin installation is not the documented sbx Git reference format.
 
 `ref=main` uses the current kit source. For reproducible composition, replace `main` with
 the full commit SHA containing the kit. The plugin installed by the kit remains pinned to
-`v0.1.0` either way. Do **not** use `ref=v0.1.0` for the kit: that plugin release predates
-the addition of the `sandbox/` directory.
+the descriptor's release tag either way. Automatic plugin releases update that pin and increment
+the independent kit patch version in the same release commit. Do **not** use `ref=v0.1.0` for the
+kit: that plugin release predates the addition of the `sandbox/` directory.
 
 For local kit development, use `--kit ./sandbox/opencode-hunk-review` from this checkout.
 
@@ -75,7 +76,7 @@ registry namespace you own and publish with Buildx:
 docker buildx build ./sandbox/opencode-hunk-review \
   -f ./sandbox/opencode-hunk-review/spec.yaml \
   --platform linux/amd64,linux/arm64 \
-  -t docker.io/YOUR_NAMESPACE/opencode-hunk-review:0.1.0 --push
+  -t docker.io/YOUR_NAMESPACE/opencode-hunk-review:YOUR_KIT_VERSION --push
 ```
 
 This requires registry credentials. Publishing an OCI image is separate from creating this
@@ -88,9 +89,11 @@ added. No broad wildcard, runtime provider access or secrets are granted by this
 Your base workload or other mixins must supply provider access and any runtime downloads
 (for example syntax grammars). Central sandbox policy can still deny the installation.
 
-The plugin is pinned to `v0.1.0`, not `main` or `latest`. Update the install command and kit
-version deliberately when adopting a new plugin release. The kit has no license grant;
-the repository remains `UNLICENSED`.
+The plugin is pinned to a version tag, not `main` or `latest`. Automatic releases update the install
+command to the new tag and increment the kit's own patch version when the pin changes. Manual
+releases must also update the pin and kit version; `check:release` verifies the plugin pin.
+Existing sandboxes are not upgraded automatically; create a new sandbox with the updated kit.
+The kit has no license grant; the repository remains `UNLICENSED`.
 
 References: [Docker kit v3 documentation](https://docs.docker.com/ai/sandboxes/customize/),
 [v3 distribution](https://docs.docker.com/ai/sandboxes/customize/author/distribute/),

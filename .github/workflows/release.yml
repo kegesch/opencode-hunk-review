@@ -73,7 +73,7 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add package.json CHANGELOG.md
+          git add package.json CHANGELOG.md sandbox/opencode-hunk-review/spec.yaml
           git commit -m "chore: release $RELEASE_TAG [skip ci]"
           git tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"
           # A normal, atomic push refuses both moved main and existing tags.

@@ -27,4 +27,4 @@
 ## Distribution
 
 - GitHub tags are the default distribution; successful `main` push CI automatically prepares a patch release and invokes the reusable release workflow. npm publishing remains a separate manual workflow. `bun run check:release v<version>` checks tag/package version and the changelog heading; it is **not** included in `bun run check`. Follow `docs/releasing.md`; never move published tags or change `UNLICENSED` without the owner's decision.
-- `sandbox/opencode-hunk-review/spec.yaml` is an independently versioned sbx v3 mixin that installs a pinned release, not the local checkout. It is not validated by `bun run check`; see `docs/sandbox-kit.md` for daemon-dependent validation and v3 distribution commands.
+- `sandbox/opencode-hunk-review/spec.yaml` is an independently versioned sbx v3 mixin that installs a pinned release, not the local checkout. Automatic releases update its plugin pin and increment its own patch version; `check:release` verifies the pin. Unit tests cover descriptor updates, but `bun run check` does not run sbx's daemon-dependent validation; see `docs/sandbox-kit.md` for validation and v3 distribution commands.

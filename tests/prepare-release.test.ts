@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { prepareRelease } from "../scripts/prepare-release"
+import { prepareRelease, prepareSandboxRelease } from "../scripts/prepare-release"
 
 const manifest = '{\n  "name": "opencode-hunk-review",\n  "version": "0.1.0"\n}\n'
 const changelog = "# Changelog\n\n## Unreleased\n\n- New feature.\n\n## 0.1.0 — 2026-11-26\n\n- MVP.\n"
@@ -59,5 +59,42 @@ describe("automatic release preparation", () => {
 
   test("rejects versions that cannot safely be incremented", () => {
     expect(() => prepareRelease({ ...input, tags: ["v0.1.9007199254740991"] })).toThrow("Next version is too large")
+  })
+})
+
+describe("sandbox release preparation", () => {
+  const spec = '# syntax=docker/sandbox-kit:3\nschemaVersion: "3"\nkind: mixin\nversion: 1.2.3\nrequires: ["opencode"]\ncommand: "opencode plugin add github:kegesch/opencode-hunk-review#v0.1.0"\n'
+
+  test("updates only the plugin pin and independent kit patch version", () => {
+    expect(prepareSandboxRelease(spec, "v0.2.0")).toBe(
+      spec.replace("version: 1.2.3", "version: 1.2.4").replace("#v0.1.0", "#v0.2.0"),
+    )
+  })
+
+  test("does not bump a kit that already points to the target release", () => {
+    expect(prepareSandboxRelease(spec, "v0.1.0")).toBe(spec)
+    const updated = prepareSandboxRelease(spec, "v0.1.1")
+    expect(prepareSandboxRelease(updated, "v0.1.1")).toBe(updated)
+  })
+
+  test("rejects missing or ambiguous pins without silently changing the kit", () => {
+    expect(() => prepareSandboxRelease(spec.replace("#v0.1.0", "#main"), "v0.1.1")).toThrow("exactly one pinned")
+    expect(() => prepareSandboxRelease(`${spec}${spec}`, "v0.1.1")).toThrow("exactly one stable version")
+    expect(() => prepareSandboxRelease(`${spec}other: github:kegesch/opencode-hunk-review#v0.1.0\n`, "v0.1.1")).toThrow("exactly one pinned")
+  })
+
+  test("rejects invalid target or kit versions", () => {
+    expect(() => prepareSandboxRelease(spec, "main")).toThrow("Invalid sandbox release tag")
+    expect(() => prepareSandboxRelease(spec.replace("version: 1.2.3", "version: latest"), "v0.1.1")).toThrow("stable version")
+    expect(() => prepareSandboxRelease(spec.replace("version: 1.2.3", "version: 1.2.9007199254740991"), "v0.1.1")).toThrow("Next sandbox kit version is too large")
+  })
+
+  test("preserves the real descriptor's schema, capabilities and installation user", async () => {
+    const original = await Bun.file(new URL("../sandbox/opencode-hunk-review/spec.yaml", import.meta.url)).text()
+    const result = prepareSandboxRelease(original, "v99.0.0")
+    const withoutVersionAndPin = (text: string) => text
+      .replace(/^version: .+$/m, "version: KIT")
+      .replace(/opencode-hunk-review#v\d+\.\d+\.\d+/, "opencode-hunk-review#PLUGIN")
+    expect(withoutVersionAndPin(result)).toBe(withoutVersionAndPin(original))
   })
 })
