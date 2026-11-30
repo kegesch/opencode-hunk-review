@@ -26,8 +26,18 @@ export function category(path: string): string {
 }
 
 export function hunkImpact(hunk: Hunk): number {
-  if (!hunk.patch.startsWith("@@ ")) return 0
-  return hunk.patch.split("\n").slice(1).filter((line) => line.startsWith("+") || line.startsWith("-")).length
+  const changes = hunkChanges(hunk)
+  return changes.additions + changes.deletions
+}
+
+export function hunkChanges(hunk: Hunk): { additions: number; deletions: number } {
+  const changes = { additions: 0, deletions: 0 }
+  if (!hunk.patch.startsWith("@@ ")) return changes
+  for (const line of hunk.patch.split("\n").slice(1)) {
+    if (line.startsWith("+")) changes.additions++
+    if (line.startsWith("-")) changes.deletions++
+  }
+  return changes
 }
 
 /** Conservative defaults; these files remain visible, but are never sent to a model. */

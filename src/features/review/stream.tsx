@@ -2,7 +2,7 @@ import { usePlugin } from "@opencode/plugin/tui"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { TextAttributes } from "@opentui/core"
 import { Index, Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
-import { category, generatedFile, indexHunks, sensitiveFile } from "../diff/model"
+import { category, generatedFile, hunkChanges, indexHunks, sensitiveFile } from "../diff/model"
 import type { FileDiff, Hunk } from "../diff/model"
 import { sortFiles, sortSteps } from "./ordering"
 import type { SortMode } from "./ordering"
@@ -10,7 +10,7 @@ import type { Observation, Report, WalkthroughStep } from "../walkthrough/model"
 import { displayText } from "../../shared/text"
 import { reviewColors } from "../../shared/ui/appearance"
 import { ReviewMarkdown } from "../../shared/ui/markdown"
-import { HunkDiff, HUNK_DISPLAY_LINES } from "../diff/hunk-diff"
+import { displayMetadataPatch, HunkDiff, HUNK_DISPLAY_LINES } from "../diff/hunk-diff"
 import { annotationAnchor, sameEvidence } from "./annotations"
 import type { Annotation } from "./annotations"
 import { CommentEditor } from "./comment-editor"
@@ -28,14 +28,22 @@ type CommentActions = {
   editor?: CommentEditorProps
 }
 
-function CodeExcerpt(props: { hunk: Hunk; open: boolean; toggle: () => void } & CommentActions) {
+function visibleHunk(hunk: Hunk): boolean {
+  return hunk.patch.startsWith("@@ ") || !!displayMetadataPatch(hunk)
+}
+
+function CodeExcerpt(props: { hunk: Hunk; open: boolean; toggle: () => void; groupedByFile?: boolean } & CommentActions) {
   const ctx = usePlugin()
   const colors = () => reviewColors(ctx.theme)
+  const changes = createMemo(() => hunkChanges(props.hunk))
+  const fallbackPatch = createMemo(() => props.hunk.patch.startsWith("@@ ") ? displayText(props.hunk.patch) : displayMetadataPatch(props.hunk))
   return (
+    <Show when={visibleHunk(props.hunk) || props.annotations?.some((note) => sameEvidence(note.hunk, props.hunk))
+      || (props.editor && sameEvidence(props.editor.annotation.hunk, props.hunk))}>
     <box flexDirection="column" marginTop={1} flexShrink={0} backgroundColor={colors().background} paddingX={1}>
       <box flexDirection="row" flexShrink={0}>
         <text fg={colors().accent} onMouseDown={props.toggle} flexGrow={1}
-          content={`${props.open ? "▾" : "▸"} Code · ${displayText(props.hunk.file)} · ${props.hunk.newStart ? `+${props.hunk.newStart} / −${props.hunk.oldStart}` : "Metadaten"}`} />
+          content={`${props.open ? "▾" : "▸"} Code · ${props.groupedByFile ? "" : `${displayText(props.hunk.file)} · `}${props.hunk.patch.startsWith("@@ ") ? `+${changes().additions}/−${changes().deletions}` : "Metadaten"}`} />
         <Show when={props.annotate}><text fg={colors().accent} onMouseDown={(event) => event.stopPropagation()}
           onMouseUp={(event) => { event.stopPropagation(); props.annotate?.(props.hunk) }}> [+ Kommentar] </text></Show>
       </box>
@@ -55,7 +63,7 @@ function CodeExcerpt(props: { hunk: Hunk; open: boolean; toggle: () => void } & 
       <Show when={props.open}>
         <Show when={!props.hunk.complete}><text fg={colors().warning}>Unvollständiger Ausschnitt – nicht an die KI gesendet.</text></Show>
         <Show when={props.hunk.complete && props.hunk.patch.startsWith("@@ ")} fallback={
-          <Index each={displayText(props.hunk.patch).split("\n").slice(0, HUNK_DISPLAY_LINES)}>{(line) => (
+          <Index each={fallbackPatch().split("\n").slice(0, HUNK_DISPLAY_LINES)}>{(line) => (
             <text flexShrink={0}
               fg={line().startsWith("+") ? colors().added : line().startsWith("-") ? colors().removed : line().startsWith("@@") ? colors().hunkHeader : colors().context}
               bg={line().startsWith("+") ? colors().addedBackground : line().startsWith("-") ? colors().removedBackground : colors().background}
@@ -66,6 +74,7 @@ function CodeExcerpt(props: { hunk: Hunk; open: boolean; toggle: () => void } & 
         <Show when={props.hunk.patch.split("\n").length > HUNK_DISPLAY_LINES}><text fg={colors().muted}>Anzeige dieses Ausschnitts auf 800 Zeilen begrenzt.</text></Show>
       </Show>
     </box>
+    </Show>
   )
 }
 
@@ -200,14 +209,14 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
             backgroundColor={colors().card} border borderStyle="rounded"
             borderColor={active() === i ? colors().accent : colors().border} onMouseDown={() => setActive(i)}>
             <text fg={active() === i ? colors().accent : colors().text} attributes={TextAttributes.BOLD}
-              content={`${i + 1}. ${displayText(file().file)} · ${category(file().file)} · +${file().additions}/−${file().deletions}`} />
+              content={`${i + 1}. ${displayText(file().file)}${file().status === "added" ? " · Neu" : file().status === "deleted" ? " · Gelöscht" : ""} · ${category(file().file)} · +${file().additions}/−${file().deletions}`} />
             <Show when={sensitiveFile(file().file)}><text fg={colors().warning}>Secret-Datei: von KI-Generierung ausgeschlossen.</text></Show>
             <Show when={generatedFile(file().file)}><text fg={colors().muted}>Generierte Datei: von KI-Generierung ausgeschlossen.</text></Show>
             <Show when={file().more}><text fg={colors().warning}>OpenCode liefert diese Datei nur teilweise.</text></Show>
             <Index each={allHunks().filter((hunk) => hunk.file === file().file)}>{(hunk) => (
-              <CodeExcerpt hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} annotations={props.annotations} annotate={props.annotate} editAnnotation={props.editAnnotation} removeAnnotation={props.removeAnnotation} editor={props.editor} />
+              <CodeExcerpt groupedByFile hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} annotations={props.annotations} annotate={props.annotate} editAnnotation={props.editAnnotation} removeAnnotation={props.removeAnnotation} editor={props.editor} />
             )}</Index>
-            <Show when={!file().patch.trim()}><text fg={colors().muted}>Kein darstellbarer Text-Diff vorhanden.</text></Show>
+            <Show when={!allHunks().some((hunk) => hunk.file === file().file && visibleHunk(hunk))}><text fg={colors().muted}>Kein darstellbarer Text-Diff vorhanden.</text></Show>
           </box>
         )}</Index>
       </Show>
@@ -220,11 +229,11 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
           <Show when={tailOpen()}>
             <Index each={sorted().filter((file) => uncovered().some((hunk) => hunk.file === file.file) || file.more || !file.patch.trim())}>{(file) => (
               <box flexDirection="column" marginTop={1} flexShrink={0}>
-                <text fg={colors().text} attributes={TextAttributes.BOLD} content={displayText(file().file)} />
+                <text fg={colors().text} attributes={TextAttributes.BOLD} content={`${displayText(file().file)}${file().status === "added" ? " · Neu" : file().status === "deleted" ? " · Gelöscht" : ""}`} />
                 <Show when={file().more}><text fg={colors().warning}>Unvollständiger Datei-Diff: vollständige Abdeckung ist nicht feststellbar.</text></Show>
-                <Show when={!file().patch.trim()}><text fg={colors().muted}>Kein darstellbarer Text-Diff vorhanden.</text></Show>
+                <Show when={!allHunks().some((hunk) => hunk.file === file().file && visibleHunk(hunk))}><text fg={colors().muted}>Kein darstellbarer Text-Diff vorhanden.</text></Show>
                 <Index each={uncovered().filter((hunk) => hunk.file === file().file)}>{(hunk) => (
-                  <CodeExcerpt hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} annotations={props.annotations} annotate={props.annotate} editAnnotation={props.editAnnotation} removeAnnotation={props.removeAnnotation} editor={props.editor} />
+                  <CodeExcerpt groupedByFile hunk={hunk()} open={isOpen(hunk())} toggle={() => toggleCode(hunk())} annotations={props.annotations} annotate={props.annotate} editAnnotation={props.editAnnotation} removeAnnotation={props.removeAnnotation} editor={props.editor} />
                 )}</Index>
               </box>
             )}</Index>

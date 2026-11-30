@@ -13,6 +13,12 @@ declare module "@opentui/solid" {
 
 export const HUNK_DISPLAY_LINES = 800
 
+/** Hide redundant diff bookkeeping in the UI, without changing original evidence. */
+export function displayMetadataPatch(hunk: Hunk): string {
+  return displayText(hunk.patch).split("\n").filter((line) =>
+    !/^(?:diff --git |index |--- |\+\+\+ |(?:new|deleted) file mode 100644$)/.test(line)).join("\n").trim()
+}
+
 /** A clipped display remains a valid patch. Only display counts are adjusted;
  * the original hunk, prompt and evidence stay untouched.
  */

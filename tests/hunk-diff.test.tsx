@@ -5,12 +5,28 @@ import { RGBA } from "@opentui/core"
 import type { CodeRenderable, DiffRenderable, SimpleHighlight } from "@opentui/core"
 import { MockTreeSitterClient } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
-import { HunkDiff, displayPatch } from "../src/features/diff/hunk-diff"
+import { HunkDiff, displayMetadataPatch, displayPatch } from "../src/features/diff/hunk-diff"
 import { indexHunks } from "../src/features/diff/model"
 import type { FileDiff } from "../src/features/diff/model"
 import { themeFixture } from "./theme-fixture"
 
 const file = (patch: string): FileDiff => ({ file: "example.ts", patch, additions: 1, deletions: 1, status: "modified" })
+
+test("metadata display hides bookkeeping but preserves meaningful changes and original evidence", () => {
+  for (const mode of ["new", "deleted"]) {
+    const original = `diff --git a/example.ts b/example.ts\n${mode} file mode 100644\nindex 0000000..1234567\n--- /dev/null\n+++ b/example.ts`
+    const hunk = indexHunks([file(original)])[0]
+    expect(displayMetadataPatch(hunk)).toBe("")
+    expect(hunk.patch).toBe(original)
+  }
+  for (const meaningful of ["old mode 100644\nnew mode 100755", "new file mode 100755",
+    "new file mode 120000", "rename from old.ts\nrename to example.ts", "Binary files differ"]) {
+    const original = `diff --git a/old.ts b/example.ts\n${meaningful}\n--- a/old.ts\n+++ b/example.ts`
+    const hunk = indexHunks([file(original)])[0]
+    expect(displayMetadataPatch(hunk)).toBe(meaningful)
+    expect(hunk.patch).toBe(original)
+  }
+})
 
 test("display clipping adjusts only the visible hunk counts and keeps the original evidence", () => {
   const original = `@@ -10,1000 +20,1000 @@\n${Array.from({ length: 1000 }, (_, index) => ` context ${index}`).join("\n")}`

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { category, fingerprint, generatedFile, indexHunks, sensitiveFile } from "../src/features/diff/model"
+import { category, fingerprint, generatedFile, hunkChanges, hunkImpact, indexHunks, sensitiveFile } from "../src/features/diff/model"
 import type { FileDiff } from "../src/features/diff/model"
 import { parseReport, preparePrompt, walkthroughPrompt } from "../src/features/walkthrough/analysis"
 import type { WalkthroughStep } from "../src/features/walkthrough/model"
@@ -48,6 +48,24 @@ test("walkthrough sorting changes group and excerpt order without changing the A
   expect(steps[1].hunks.map((hunk) => hunk.file)).toEqual(["b.ts", "a.ts"])
   expect(steps.map((step) => step.title)).toEqual(["Z", "A", "M"])
   expect(sortSteps(steps, "impact").flatMap((step) => step.hunks.map((hunk) => hunk.id)).sort()).toEqual(hunks.map((hunk) => hunk.id).sort())
+})
+
+test("hunk change counts use original changed lines, not positions or context", () => {
+  const patches = [
+    "@@ -40,2 +40,3 @@\n context\n-old\n+new\n+++literal addition\n\\ No newline at end of file",
+    "@@ -80,2 +81,0 @@\n-first\n-second",
+    "@@ -0,0 +1,2 @@\n+first\n+second",
+    "@@ -5,3 +5,4 @@\n context\n-old\n+new",
+    "old mode 100644\nnew mode 100755",
+  ]
+  const expected = [{ additions: 2, deletions: 1 }, { additions: 0, deletions: 2 },
+    { additions: 2, deletions: 0 }, { additions: 1, deletions: 1 }, { additions: 0, deletions: 0 }]
+  for (const [index, patch] of patches.entries()) {
+    const hunk = indexHunks([diff("a.ts", 999, patch)])[0]
+    expect(hunkChanges(hunk)).toEqual(expected[index])
+    expect(hunkImpact(hunk)).toBe(expected[index].additions + expected[index].deletions)
+    expect(hunk.patch).toBe(patch)
+  }
 })
 
 describe("model boundary", () => {

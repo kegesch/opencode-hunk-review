@@ -226,6 +226,85 @@ test("review cards use semantic colors, bold headings and live light/dark themes
   }
 })
 
+test("file-grouped hunks omit repeated paths while thematic excerpts retain their file context", async () => {
+  const commands = new Map<string, () => unknown>()
+  const ctx = { theme: themeFixture("dark"),
+    keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+      for (const command of factory().commands) commands.set(command.id, command.run)
+    } },
+  } as unknown as Context
+  const files: FileDiff[] = [{ file: "src/auth.ts", additions: 3, deletions: 2, status: "modified",
+    patch: "@@ -1 +1 @@\n-old first\n+new first\n@@ -10 +10,2 @@\n-old second\n+new second\n+extra second" }]
+  const hunks = indexHunks(files)
+  const [report, setReport] = createSignal<Report>()
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} report={report()} sort="path" snapshot="same" /></PluginContextProvider>
+  ), { width: 100, height: 40 })
+  try {
+    await view.flush()
+    const raw = view.captureCharFrame()
+    expect(raw.match(/src\/auth\.ts/g)).toHaveLength(1)
+    expect(raw).toContain("▸ Code · +1/−1")
+    expect(raw).toContain("▸ Code · +2/−1")
+    expect(raw).not.toContain("Zeile alt")
+    commands.get("guided-review.expand")?.()
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("new first")
+    expect(view.captureCharFrame()).toContain("new second")
+
+    setReport({ overview: "Lesepfad", steps: [{ id: "step-1", title: "Authentifizierung", prose: "Neuer Ablauf.",
+      importance: "normal", observations: [], hunks: [hunks[0]] }] })
+    commands.get("guided-review.expand-all")?.()
+    await view.flush()
+    const walkthrough = view.captureCharFrame()
+    expect(walkthrough).toContain("Code · src/auth.ts · +1/−1")
+    expect(walkthrough).toContain("Code · +2/−1")
+    expect(walkthrough).not.toContain("Zeile alt")
+    expect(walkthrough).not.toContain("Code · src/auth.ts · +2")
+  } finally {
+    await view.dispose()
+  }
+})
+
+test("redundant metadata cards are hidden while file status and real mode changes remain visible", async () => {
+  const commands = new Map<string, () => unknown>()
+  const ctx = { theme: themeFixture("dark"),
+    keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+      for (const command of factory().commands) commands.set(command.id, command.run)
+    } },
+  } as unknown as Context
+  const files: FileDiff[] = [
+    { file: "added.ts", additions: 1, deletions: 0, status: "added",
+      patch: "diff --git a/added.ts b/added.ts\nnew file mode 100644\nindex 0000000..1234567\n--- /dev/null\n+++ b/added.ts\n@@ -0,0 +1 @@\n+new code" },
+    { file: "deleted.ts", additions: 0, deletions: 0, status: "deleted",
+      patch: "diff --git a/deleted.ts b/deleted.ts\ndeleted file mode 100644\n--- a/deleted.ts\n+++ /dev/null" },
+    { file: "executable.sh", additions: 0, deletions: 0, status: "modified",
+      patch: "diff --git a/executable.sh b/executable.sh\nold mode 100644\nnew mode 100755" },
+  ]
+  const original = JSON.stringify(files)
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} sort="path" snapshot="same" /></PluginContextProvider>
+  ), { width: 100, height: 40 })
+  try {
+    commands.get("guided-review.expand-all")?.()
+    await view.flush()
+    const frame = view.captureCharFrame()
+    expect(frame).toContain("added.ts · Neu")
+    expect(frame).toContain("deleted.ts · Gelöscht")
+    expect(frame).toContain("new code")
+    expect(frame).toContain("Kein darstellbarer Text-Diff vorhanden.")
+    expect(frame).toContain("old mode 100644")
+    expect(frame).toContain("new mode 100755")
+    expect(frame.match(/Code · Metadaten/g)).toHaveLength(1)
+    expect(frame).not.toContain("/dev/null")
+    expect(frame).not.toContain("+++ b/")
+    expect(frame).not.toContain("diff --git")
+    expect(JSON.stringify(files)).toBe(original)
+  } finally {
+    await view.dispose()
+  }
+})
+
 test("unknown languages stay readable and metadata/incomplete hunks retain raw fallback", async () => {
   const commands = new Map<string, () => unknown>()
   const ctx = { theme: themeFixture("dark"),
