@@ -32,6 +32,44 @@ describe("sortFiles", () => {
     expect(category("tests/integration/login.ts")).toBe("Tests")
     expect(category(".github/workflows/ci.yml")).toBe("Konfiguration")
   })
+  test("categories recognize .NET test filename suffixes", () => {
+    for (const path of ["LoginTest.cs", "LoginTests.cs", "src/Auth/LoginTest.cs", "src/Auth/LoginTests.cs"]) {
+      expect(category(path)).toBe("Tests")
+    }
+    for (const path of ["src/Auth/Login.cs", "src/Auth/TestHelper.cs", "src/Auth/LoginTest.cs.bak", "src/LoginTests.cs/Service.cs"]) {
+      expect(category(path)).toBe("Implementierung")
+    }
+  })
+  test("categories recognize model and database layouts regardless of casing", () => {
+    for (const path of ["src/Models/Customer.cs", "src/Model/Customer.cs", "src/Entities/Customer.cs",
+      "src/Entity/Customer.cs", "src/Schemas/Customer.cs", "src/Types/Customer.cs", "src/Migrations/Initial.cs",
+      "src/Migration/Initial.cs", "src/Database/Seed.cs", "src/Databases/Seed.cs", "src/Db/Seed.cs",
+      "src/Domain/Customer.cs", "src/domain/Customer.cs", "src/database/Seed.cs", "src/Dal/CustomerAccess.cs",
+      "src/DAL/CustomerAccess.cs", "src/dal/CustomerAccess.cs", "src/Repository/Customer.cs", "src/Repositories/Customer.cs",
+      "src/models/customer.ts", "db/migration.SQL", "schema.prisma", "Data/Store.edmx"]) {
+      expect(category(path)).toBe("Datenmodell")
+    }
+  })
+  test("categories recognize .NET model and database filename suffixes", () => {
+    for (const path of ["CustomerModel.cs", "src/CustomerEntity.cs", "Data/AppDbContext.cs",
+      "Data/InitialMigration.cs", "Data/AppModelSnapshot.cs", "CustomerRepository.cs", "Data/ICustomerRepository.cs"]) {
+      expect(category(path)).toBe("Datenmodell")
+    }
+    for (const path of ["src/ModelService.cs", "src/DatabaseService.cs", "src/CustomerModel.cs.bak",
+      "src/CustomerModel.cs/Service.cs", "src/DomainService.cs", "src/RepositoryFactory.cs",
+      "src/CustomerRepository.cs.bak", "src/CustomerRepository.cs/Service.cs"]) {
+      expect(category(path)).toBe("Implementierung")
+    }
+  })
+  test("tests and documentation take precedence over model and database categories", () => {
+    for (const path of ["src/Models/CustomerTest.cs", "src/Models/CustomerTests.cs", "tests/AppDbContext.cs",
+      "src/Models/Customer.test.ts", "src/Domain/CustomerTests.cs", "src/Dal/CustomerRepositoryTest.cs",
+      "tests/CustomerRepository.cs"]) {
+      expect(category(path)).toBe("Tests")
+    }
+    expect(category("docs/Database/schema.sql")).toBe("Dokumentation")
+    expect(category("src/Models/README.md")).toBe("Dokumentation")
+  })
 })
 
 test("walkthrough sorting changes group and excerpt order without changing the AI path or evidence", () => {

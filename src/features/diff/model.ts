@@ -19,8 +19,8 @@ export type Hunk = {
 export function category(path: string): string {
   if (/(^|\/)(bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(path)) return "Lockfiles"
   if (/(^|\/)(docs?|README[^/]*)(\/|$)|\.(md|mdx|rst)$/.test(path)) return "Dokumentation"
-  if (/(^|\/)(__tests__|tests?|spec)(\/|$)|\.(test|spec)\.[^/]+$/.test(path)) return "Tests"
-  if (/(^|\/)(types?|schemas?|models?)(\/|\.)|\.(d\.ts|sql|prisma)$/.test(path)) return "Datenmodell"
+  if (/(^|\/)(__tests__|tests?|spec)(\/|$)|\.(test|spec)\.[^/]+$|Tests?\.cs$/.test(path)) return "Tests"
+  if (/(^|\/)(types?|schemas?|models?|entity|entities|domain|migrations?|db|databases?|dal|repository|repositories)(\/|\.)|\.(d\.ts|sql|prisma|edmx)$|(?:Model|Entity|DbContext|Migration|ModelSnapshot|Repository)\.cs$/i.test(path)) return "Datenmodell"
   if (/(^|\/)(\.[^/]+|[^/]*config[^/]*|package\.json|Dockerfile[^/]*)(\/|$)|\.(ya?ml|toml)$/.test(path)) return "Konfiguration"
   return "Implementierung"
 }
