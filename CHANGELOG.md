@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+## 0.1.2 — 2026-11-30
+
 - Keep the sandbox mixin's plugin pin aligned with each automatic release, bump its independent kit patch version, and verify the pin during release checks.
+
 ## 0.1.1 — 2026-11-30
 
 - Automatically publish a patch-versioned GitHub release after successful Linux/macOS CI on `main`, with version/changelog updates, immutable tags and packaged checksums. npm publishing remains manual.

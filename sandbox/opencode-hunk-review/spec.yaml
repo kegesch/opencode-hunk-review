@@ -3,7 +3,7 @@ schemaVersion: "3"
 kind: mixin
 displayName: OpenCode Hunk Review
 description: Installs the hunk-anchored review TUI plugin into an OpenCode V2 sandbox.
-version: 0.1.1
+version: 0.1.2
 sourceUrl: https://github.com/kegesch/opencode-hunk-review
 
 requires: ["opencode"]
@@ -21,6 +21,6 @@ capabilities:
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:
-        - command: "opencode plugin add github:kegesch/opencode-hunk-review#v0.1.1"
+        - command: "opencode plugin add github:kegesch/opencode-hunk-review#v0.1.2"
           user: "agent"
           description: Install the pinned Hunk Review release into the agent's TUI configuration
