@@ -2,15 +2,39 @@
 
 ## GitHub (default distribution)
 
-1. Use Bun 1.4.5 and run `bun install --frozen-lockfile` followed by `bun run check`.
-2. Update `package.json`'s version and add its entry to `CHANGELOG.md`.
-3. Commit and push to `main`; require successful Linux/macOS CI before tagging.
-4. Validate the tag: `bun run check:release v0.1.0` (substitute the actual version).
-5. Run `git tag -a v0.1.0 -m "Release v0.1.0"` and `git push origin v0.1.0`.
+Push to `main` to publish a GitHub release automatically after both Linux and macOS CI succeed.
+Pull requests and manual CI runs do not publish releases. No npm token or separate tagging step is needed.
 
-The release workflow repeats all checks, verifies tag/version/changelog alignment and publishes a
-GitHub release with the npm-compatible tarball and SHA-256 checksum. It can be rerun manually
-with an existing tag; published Git tags must never be moved to different commits.
+The automatic release job:
+
+1. Checks that the tested commit is still the tip of `main`; superseded runs leave releasing to newer CI.
+2. Advances the patch version beyond the highest existing stable `v*` tag. An explicit higher version
+   in `package.json` is respected, so maintainers can choose a minor or major release.
+3. Moves `CHANGELOG.md`'s `Unreleased` notes into the new version entry, falling back to commit subjects
+   since the previous stable tag when there are no pending notes.
+4. Repeats all checks against the versioned package and creates its tarball.
+5. Atomically pushes a release commit updating `package.json` and `CHANGELOG.md` to `main`, together
+   with its annotated tag, then publishes a GitHub release with the tarball and SHA-256 checksum.
+
+The release commit uses `[skip ci]`. GitHub's built-in Actions token does not trigger another workflow
+for its own pushes, so publication runs directly in the same workflow rather than relying on the tag
+push to start another run. Every tested push still at the tip of `main` creates a release, including
+documentation-only changes. Normal fast-forward/atomic pushes prevent overwriting concurrent changes
+or existing tags; published tags must never be moved.
+
+The repository must allow Actions to write contents and push release commits to `main`. If branch
+protection or rulesets prohibit these pushes, an owner must explicitly permit the release automation;
+the workflow does not bypass or modify those rules.
+
+### Manual releases and recovery
+
+Manual `v*` tag pushes still publish releases. Update the package version and changelog entry first,
+validate with `bun run check:release v0.1.0` (substitute the version), and push an annotated tag.
+If publication fails after the automatic commit/tag push, rerun **Release** manually with that existing
+tag. Do not rerun automatic version preparation to repair a published tag.
+
+The release workflow verifies tag/version/changelog alignment. Manual retries with an existing tag
+upload the assets again without moving the tag.
 
 Users install directly from the public repository:
 

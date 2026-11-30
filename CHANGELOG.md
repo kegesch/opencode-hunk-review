@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Automatically publish a patch-versioned GitHub release after successful Linux/macOS CI on `main`, with version/changelog updates, immutable tags and packaged checksums. npm publishing remains manual.
 - Deduplicate exact original hunks in feedback messages, referencing shared evidence from individual comments without losing their snapshot, comparison or stale status. Show message size and avoided duplicate hunk transmissions in the preview; check the budget after deduplication.
 - Annotate original hunks with inline multi-line comments (no entry dialog or `a` shortcut), collect/edit/delete comments, and send one previewed review message to the current conversation (default) or a persistent, tool-denied review session. Mouse focus is retained in the editor; collections survive panel close and reload in TUI memory, and stale anchors retain their original evidence.
 - Walkthroughs survive prompts, session updates and file changes. A warning shows whether to reload (`r`) or regenerate (`g`).

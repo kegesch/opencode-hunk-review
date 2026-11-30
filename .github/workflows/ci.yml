@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Do not interrupt a main run while it is publishing a release.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:
@@ -38,3 +39,13 @@ jobs:
           name: package-${{ matrix.os }}
           path: '*.tgz'
           if-no-files-found: error
+
+  release:
+    name: Automatic GitHub release
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      automatic: true
