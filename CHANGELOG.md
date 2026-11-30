@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.3 — 2026-11-30
+
+- fix: simplify review hunk headers and hide redundant metadata
+
 ## 0.1.2 — 2026-11-30
 
 - Keep the sandbox mixin's plugin pin aligned with each automatic release, bump its independent kit patch version, and verify the pin during release checks.
