@@ -21,10 +21,6 @@ capabilities:
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:
-<<<<<<< HEAD
-        - command: "opencode plugin add github:kegesch/opencode-hunk-review#v0.1.4"
-=======
         - command: "opencode plugin add github:kegesch/opencode-hunk-review#main"
->>>>>>> 7820e3e (fix(sandbox): follow main for plugin updates)
           user: "agent"
           description: Install Hunk Review from main into the agent's TUI configuration

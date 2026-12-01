@@ -1,7 +1,7 @@
 # Docker Sandboxes kit v3
 
 `sandbox/opencode-hunk-review/spec.yaml` is a **v3 mixin** requiring the `opencode` workload.
-It installs the plugin release pinned in the descriptor as the sandbox's `agent` user using
+It installs the plugin from `#main` as the sandbox's `agent` user using
 `opencode plugin add`. OpenCode recognizes the TUI-only export and updates that user's
 `cli.json`, preserving other settings. The host's OpenCode configuration is not changed.
 
@@ -30,10 +30,10 @@ a new sandbox with a different name and preserve any work you need from the old 
 reference so the shell does not interpret `&`. The `github:owner/repo` shorthand used by
 OpenCode plugin installation is not the documented sbx Git reference format.
 
-`ref=main` uses the current kit source. For reproducible composition, replace `main` with
-the full commit SHA containing the kit. The plugin installed by the kit remains pinned to
-the descriptor's release tag either way. Automatic plugin releases update that pin and increment
-the independent kit patch version in the same release commit. Do **not** use `ref=v0.1.0` for the
+`ref=main` uses the current kit source. To fix the kit source revision, replace `main` with
+the full commit SHA containing the kit. The plugin installed by the kit still follows `#main`,
+so fixing the kit revision does not make plugin installation reproducible. Plugin releases do not
+modify the descriptor or its independent kit version. Do **not** use `ref=v0.1.0` for the
 kit: that plugin release predates the addition of the `sandbox/` directory.
 
 For local kit development, use `--kit ./sandbox/opencode-hunk-review` from this checkout.
@@ -89,10 +89,10 @@ added. No broad wildcard, runtime provider access or secrets are granted by this
 Your base workload or other mixins must supply provider access and any runtime downloads
 (for example syntax grammars). Central sandbox policy can still deny the installation.
 
-The plugin is pinned to a version tag, not `main` or `latest`. Automatic releases update the install
-command to the new tag and increment the kit's own patch version when the pin changes. Manual
-releases must also update the pin and kit version; `check:release` verifies the plugin pin.
-Existing sandboxes are not upgraded automatically; create a new sandbox with the updated kit.
+The install command intentionally follows `#main`, not a version tag. Automatic and manual plugin
+releases leave it unchanged. The kit version is independent and should be bumped when the descriptor
+itself changes, not for each plugin release. Existing sandboxes are not upgraded automatically;
+create a new sandbox to install the current plugin from `main`.
 The kit has no license grant; the repository remains `UNLICENSED`.
 
 References: [Docker kit v3 documentation](https://docs.docker.com/ai/sandboxes/customize/),

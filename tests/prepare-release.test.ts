@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { prepareRelease, prepareSandboxRelease } from "../scripts/prepare-release"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { prepareRelease } from "../scripts/prepare-release"
 
 const manifest = '{\n  "name": "opencode-hunk-review",\n  "version": "0.1.0"\n}\n'
 const changelog = "# Changelog\n\n## Unreleased\n\n- New feature.\n\n## 0.1.0 — 2026-11-26\n\n- MVP.\n"
@@ -62,39 +65,31 @@ describe("automatic release preparation", () => {
   })
 })
 
-describe("sandbox release preparation", () => {
-  const spec = '# syntax=docker/sandbox-kit:3\nschemaVersion: "3"\nkind: mixin\nversion: 1.2.3\nrequires: ["opencode"]\ncommand: "opencode plugin add github:kegesch/opencode-hunk-review#v0.1.0"\n'
-
-  test("updates only the plugin pin and independent kit patch version", () => {
-    expect(prepareSandboxRelease(spec, "v0.2.0")).toBe(
-      spec.replace("version: 1.2.3", "version: 1.2.4").replace("#v0.1.0", "#v0.2.0"),
-    )
-  })
-
-  test("does not bump a kit that already points to the target release", () => {
-    expect(prepareSandboxRelease(spec, "v0.1.0")).toBe(spec)
-    const updated = prepareSandboxRelease(spec, "v0.1.1")
-    expect(prepareSandboxRelease(updated, "v0.1.1")).toBe(updated)
-  })
-
-  test("rejects missing or ambiguous pins without silently changing the kit", () => {
-    expect(() => prepareSandboxRelease(spec.replace("#v0.1.0", "#main"), "v0.1.1")).toThrow("exactly one pinned")
-    expect(() => prepareSandboxRelease(`${spec}${spec}`, "v0.1.1")).toThrow("exactly one stable version")
-    expect(() => prepareSandboxRelease(`${spec}other: github:kegesch/opencode-hunk-review#v0.1.0\n`, "v0.1.1")).toThrow("exactly one pinned")
-  })
-
-  test("rejects invalid target or kit versions", () => {
-    expect(() => prepareSandboxRelease(spec, "main")).toThrow("Invalid sandbox release tag")
-    expect(() => prepareSandboxRelease(spec.replace("version: 1.2.3", "version: latest"), "v0.1.1")).toThrow("stable version")
-    expect(() => prepareSandboxRelease(spec.replace("version: 1.2.3", "version: 1.2.9007199254740991"), "v0.1.1")).toThrow("Next sandbox kit version is too large")
-  })
-
-  test("preserves the real descriptor's schema, capabilities and installation user", async () => {
-    const original = await Bun.file(new URL("../sandbox/opencode-hunk-review/spec.yaml", import.meta.url)).text()
-    const result = prepareSandboxRelease(original, "v99.0.0")
-    const withoutVersionAndPin = (text: string) => text
-      .replace(/^version: .+$/m, "version: KIT")
-      .replace(/opencode-hunk-review#v\d+\.\d+\.\d+/, "opencode-hunk-review#PLUGIN")
-    expect(withoutVersionAndPin(result)).toBe(withoutVersionAndPin(original))
-  })
+test("automatic release CLI leaves the main-tracking sandbox descriptor unchanged", async () => {
+  const temporaryRoot = process.env.RUNNER_TEMP ?? "/tmp/opencode"
+  await mkdir(temporaryRoot, { recursive: true })
+  const directory = await mkdtemp(join(temporaryRoot, "prepare-release-"))
+  try {
+    const spec = await Bun.file(new URL("../sandbox/opencode-hunk-review/spec.yaml", import.meta.url)).text()
+    expect(spec).toContain('opencode plugin add github:kegesch/opencode-hunk-review#main"')
+    const sandboxPath = `${directory}/sandbox/opencode-hunk-review/spec.yaml`
+    await Bun.write(`${directory}/package.json`, manifest)
+    await Bun.write(`${directory}/CHANGELOG.md`, changelog)
+    await Bun.write(sandboxPath, spec)
+    const run = (command: string[]) => {
+      const result = Bun.spawnSync(command, { cwd: directory })
+      if (result.exitCode !== 0) throw new Error(`${command.join(" ")} failed:\n${result.stderr.toString()}`)
+      return result.stdout.toString().trim()
+    }
+    run(["git", "init"])
+    run(["git", "-c", "user.name=Release Test", "-c", "user.email=release@example.com", "commit", "--allow-empty", "-m", "Initial commit"])
+    run(["git", "tag", "v0.1.0"])
+    const script = fileURLToPath(new URL("../scripts/prepare-release.ts", import.meta.url))
+    expect(run([process.execPath, script])).toBe("v0.1.1")
+    expect(await Bun.file(`${directory}/package.json`).json()).toHaveProperty("version", "0.1.1")
+    expect(await Bun.file(`${directory}/CHANGELOG.md`).text()).toContain("## 0.1.1")
+    expect(await Bun.file(sandboxPath).text()).toBe(spec)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

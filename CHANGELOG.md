@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop release automation from pinning the sandbox plugin install command or bumping the kit version; keep installation on `#main`.
+
 ## 0.1.4 — 2026-11-30
 
 - fix: recognize .NET tests and data model paths
