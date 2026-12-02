@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { PluginContextProvider } from "@opencode/plugin/tui"
-import type { Context } from "@opencode/plugin/tui/context"
+import type { Context, DialogSelectOptions } from "@opencode/plugin/tui/context"
 import type { BoxRenderable, DiffRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { RGBA, TextAttributes } from "@opentui/core"
 import { testRender } from "@opentui/solid"
@@ -11,6 +11,113 @@ import type { Report, WalkthroughStep } from "../src/features/walkthrough/model"
 import type { SortMode } from "../src/features/review/ordering"
 import { ReviewStream } from "../src/features/review/stream"
 import { themeFixture } from "./theme-fixture"
+
+test("raw file search matches paths and jumps to original diffs without losing expanded code", async () => {
+  const commands = new Map<string, () => unknown>()
+  let options: DialogSelectOptions<string> | undefined
+  let resolve: ((value: string | undefined) => void) | undefined
+  const ctx = { theme: themeFixture("dark"), keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+    for (const command of factory().commands) commands.set(command.id, command.run)
+  } }, ui: { dialog: { select: (input: DialogSelectOptions<string>) => {
+    options = input
+    return new Promise<string | undefined>((done) => { resolve = done })
+  } } } } as unknown as Context
+  const files: FileDiff[] = ["src/alpha.ts", "tests/Beta.test.ts", ".env"].map((file) => ({ file,
+    patch: `@@ -1 +1 @@\n-old\n+${file}`, additions: 1, deletions: 1, status: "modified" }))
+  const original = JSON.stringify(files)
+  const [snapshot, setSnapshot] = createSignal("one")
+  const [report, setReport] = createSignal<Report>()
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} report={report()} sort="path" snapshot={snapshot()} /></PluginContextProvider>
+  ), { width: 100, height: 40 })
+  try {
+    await view.flush()
+    const pending = commands.get("guided-review.search-files")?.() as Promise<void>
+    expect(options?.options.map((option) => option.value)).toEqual([".env", "src/alpha.ts", "tests/Beta.test.ts"])
+    expect(options?.search?.("BETA", options.options).map((option) => option.value)).toEqual(["tests/Beta.test.ts"])
+    expect(options?.search?.("src/", options.options).map((option) => option.value)).toEqual(["src/alpha.ts"])
+    expect(options?.search?.("missing", options.options)).toEqual([])
+    resolve?.("tests/Beta.test.ts")
+    await pending
+    await view.flush()
+    const hunks = indexHunks(files)
+    const hunk = (file: string) => hunks.find((item) => item.file === file)!
+    expect(view.renderer.root.findDescendantById(`review-diff-${hunk("tests/Beta.test.ts").id}`)).toBeDefined()
+    const second = commands.get("guided-review.search-files")?.() as Promise<void>
+    resolve?.("src/alpha.ts")
+    await second
+    await view.flush()
+    expect(view.renderer.root.findDescendantById(`review-diff-${hunk("src/alpha.ts").id}`)).toBeDefined()
+    expect(view.renderer.root.findDescendantById(`review-diff-${hunk("tests/Beta.test.ts").id}`)).toBeDefined()
+
+    const stale = commands.get("guided-review.search-files")?.() as Promise<void>
+    setSnapshot("two")
+    await view.flush()
+    resolve?.(".env")
+    await stale
+    await view.flush()
+    expect(view.renderer.root.findDescendantById(`review-diff-${hunk(".env").id}`)).toBeUndefined()
+    const cancelled = commands.get("guided-review.search-files")?.() as Promise<void>
+    resolve?.(undefined)
+    await cancelled
+    setReport({ overview: "Bericht", steps: [] })
+    await view.flush()
+    options = undefined
+    await commands.get("guided-review.search-files")?.()
+    expect(options).toBeUndefined()
+    expect(JSON.stringify(files)).toBe(original)
+  } finally {
+    await view.dispose()
+  }
+})
+
+test("raw file search scrolls to a selected file in a short viewport", async () => {
+  const commands = new Map<string, () => unknown>()
+  const ctx = { theme: themeFixture("dark"), keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+    for (const command of factory().commands) commands.set(command.id, command.run)
+  } }, ui: { dialog: { select: async () => "src/z.ts" } } } as unknown as Context
+  const files: FileDiff[] = Array.from({ length: 20 }, (_, index) => ({ file: `src/${String.fromCharCode(97 + index)}.ts`,
+    patch: `@@ -1 +1 @@\n-old\n+file ${index}`, additions: 1, deletions: 1, status: "modified" }))
+  files.push({ file: "src/z.ts", patch: "@@ -1 +1 @@\n-old\n+selected file", additions: 1, deletions: 1, status: "modified" })
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} sort="path" snapshot="same" /></PluginContextProvider>
+  ), { width: 80, height: 12 })
+  try {
+    await view.flush()
+    await commands.get("guided-review.search-files")?.()
+    await view.waitForFrame((frame) => frame.includes("+ selected file"))
+    expect(view.captureCharFrame()).toContain("+ selected file")
+  } finally {
+    await view.dispose()
+  }
+})
+
+test("compact raw header keeps file search clickable in a narrow panel", async () => {
+  let searches = 0
+  const ctx = { theme: themeFixture("dark"), keymap: { layer: () => {} }, ui: { dialog: { select: async () => {
+    searches++
+    return "src/a.ts"
+  } } } } as unknown as Context
+  const files: FileDiff[] = [{ file: "src/a.ts", patch: "@@ -1 +1 @@\n-old\n+new",
+    additions: 1, deletions: 1, status: "modified" }]
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} sort="path" snapshot="same" /></PluginContextProvider>
+  ), { width: 52, height: 20 })
+  try {
+    await view.flush()
+    const frame = view.captureCharFrame().split("\n")
+    const row = frame.findIndex((line) => line.includes("Rohdiff") && line.includes("[/ Datei suchen]"))
+    expect(row).toBeGreaterThanOrEqual(0)
+    expect(frame.join("\n")).not.toContain("Pfadgruppen · klicken")
+    const scroll = view.renderer.root.getChildren()[0] as ScrollBoxRenderable
+    expect(scroll.scrollWidth).toBeLessThanOrEqual(52)
+    await view.mockMouse.click(frame[row].indexOf("[/ Datei suchen]") + 2, row)
+    await view.waitForFrame((current) => current.includes("+ new"))
+    expect(searches).toBe(1)
+  } finally {
+    await view.dispose()
+  }
+})
 
 test("module navigation opens a file in the raw stream and an uncovered report file", async () => {
   const commands = new Map<string, () => unknown>()
@@ -26,7 +133,8 @@ test("module navigation opens a file in the raw stream and an uncovered report f
   ), { width: 100, height: 40 })
   try {
     await view.flush()
-    expect(view.captureCharFrame()).toContain("Touched Modules · 2 Dateien · +2/−2")
+    expect(view.captureCharFrame()).toContain("▸ Dateien nach Pfad · 2 Dateien · +2/−2 · m")
+    expect(view.captureCharFrame()).not.toContain("▸ src/ · 2 Dateien")
     commands.get("guided-review.modules")?.()
     commands.get("guided-review.expand")?.() // expand src
     commands.get("guided-review.down")?.() // a.ts
@@ -85,6 +193,10 @@ test("module groups and file jumps also work with the mouse", async () => {
   ), { width: 80, height: 25 })
   try {
     await view.flush()
+    const titleRow = view.captureCharFrame().split("\n").findIndex((line) => line.includes("▸ Dateien nach Pfad"))
+    expect(titleRow).toBeGreaterThanOrEqual(0)
+    await view.mockMouse.click(5, titleRow)
+    await view.waitForFrame((frame) => frame.includes("▸ src/ · 1 Datei"))
     const groupRow = view.captureCharFrame().split("\n").findIndex((line) => line.includes("▸ src/ · 1 Datei"))
     expect(groupRow).toBeGreaterThanOrEqual(0)
     await view.mockMouse.click(5, groupRow)

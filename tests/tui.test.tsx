@@ -181,7 +181,7 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     expect(view.captureCharFrame()).toContain("Schritt 1/2 · Authentifizierung und Vertrag")
     commands.get("guided-review.modules")?.()
     await view.flush()
-    expect(view.captureCharFrame()).toContain("Touched Modules · 3 Dateien")
+    expect(view.captureCharFrame()).toContain("Dateien nach Pfad · 3 Dateien")
     commands.get("guided-review.modules")?.()
 
     currentSource = source

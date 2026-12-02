@@ -91,6 +91,7 @@ OpenCode in einem Git-/VCS-Projekt starten und `/hunk` ausführen. Alternativ in
 | `Space` | Aktiven Schritt als gelesen / ungelesen markieren |
 | `s` | Walkthrough-/Diff-Sortierung wechseln |
 | `m` | Modul-Navigation öffnen / verlassen: `↑` / `↓` wählen, `Enter` öffnet Gruppen bzw. springt zur Datei |
+| `/` | Im Rohdiff nach Dateiname oder Pfad suchen und zur ausgewählten Datei springen |
 | `g` | KI-Walkthrough generieren, nach Bestätigung |
 | `r` | Diffs aktualisieren; laufende Generierung abbrechen |
 | `d` | Diff-Umfang auswählen |
@@ -103,9 +104,9 @@ Mit Maus/Trackpad einfach durchscrollen. Auf **▸ Code** klicken, um genau dies
 
 Eine Datei kann Code zu mehreren Aspekten beitragen; ein Aspekt kann Stellen aus mehreren Dateien verbinden. Tests gehören nach Möglichkeit direkt zum beschriebenen Verhalten. Jeder Hunk darf nur einem Schritt zugeordnet sein. **Weitere Änderungen** enthält ausgelassene, generierte, sensible und unvollständige Stellen – nichts wird durch die KI-Zusammenfassung versteckt.
 
-### Touched Modules
+### Dateien nach Pfad
 
-Die Übersicht am Anfang des Lesestreams gruppiert die Dateien des angezeigten Diff-Stands nach Pfaden. Verzeichnis-Ketten ohne Verzweigung werden zusammengezogen; Unterordner mit mindestens zwei geänderten Dateien werden separat aufgeführt, einzelne Dateien bleiben bei der übergeordneten Gruppe. Root-Dateien stehen unter **Root**. Gruppen zählen ihre Unterordner mit. Auf die Überschrift oder Gruppe klicken zum Ein-/Ausklappen; eine Datei öffnet ihre Code-Stellen und springt zum ersten passenden Abschnitt. Im Walkthrough springt sie zum ersten passenden Schritt, andernfalls zu **Weitere Änderungen**. Alternativ `m` für die Tastaturnavigation drücken.
+Die zunächst eingeklappte Übersicht am Anfang des Lesestreams gruppiert die Dateien des angezeigten Diff-Stands nach Pfaden. Verzeichnis-Ketten ohne Verzweigung werden zusammengezogen; Unterordner mit mindestens zwei geänderten Dateien werden separat aufgeführt, einzelne Dateien bleiben bei der übergeordneten Gruppe. Root-Dateien stehen unter **Root**. Gruppen zählen ihre Unterordner mit. Auf die Überschrift oder Gruppe klicken zum Ein-/Ausklappen; eine Datei öffnet ihre Code-Stellen und springt zum ersten passenden Abschnitt. Im Walkthrough springt sie zum ersten passenden Schritt, andernfalls zu **Weitere Änderungen**. Alternativ `m` für die Tastaturnavigation drücken.
 
 Die Gruppen sind eine lokale Pfadheuristik, keine erkannten fachlichen Module oder Abhängigkeiten; unveränderte Abnehmer und ein tatsächlicher Blast Radius werden nicht ermittelt. Ein bestehender Walkthrough und seine Modulübersicht behalten ihren ursprünglichen Diff-Stand; die bestehende Warnung zeigt Änderungen auf Disk an.
 

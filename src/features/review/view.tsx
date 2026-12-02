@@ -461,8 +461,9 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
       <box flexDirection="column" flexShrink={0} marginBottom={1} paddingX={2}
         backgroundColor={colors().card} border={["left"]} borderColor={colors().accent}>
         <text fg={colors().accent} attributes={TextAttributes.BOLD}
-          content={`Guided Review · ${files().length} Dateien · ${sortLabels[prefs.sort]} · ${annotations().length} Kommentare`} onMouseDown={() => void manageAnnotations()} />
-        <text fg={colors().muted} content={`${modeLabels[mode()]}${mode() === "working" ? " inkl. untracked" : ` · Base: ${displayText(base() ?? "Repository automatisch")}`} · r neu laden`} />
+          onMouseDown={() => void manageAnnotations()}>Guided Review</text>
+        <text fg={colors().muted} onMouseDown={() => void manageAnnotations()}
+          content={`${modeLabels[mode()]}${mode() === "working" ? " inkl. untracked" : ` · Base: ${displayText(base() ?? "Repository automatisch")}`} · ${sortLabels[prefs.sort]} · ${annotations().length} Kommentare`} />
         <Show when={staleNotice()}><text fg={colors().warning} bg={colors().warningBackground}>{staleNotice()}</text></Show>
         <Show when={loading()}><RunningStatus label="Diffs werden geladen …" /></Show>
         <Show when={busy()}><RunningStatus label="KI-Walkthrough läuft" message={progress()} /></Show>
@@ -474,7 +475,7 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
       <Show when={!editorInStream() ? editor() : undefined} keyed>{(draft) => <CommentEditor {...draft} />}</Show>
       <ReviewStream files={reportBasis()?.files ?? files()} report={report()} sort={prefs.sort} snapshot={reportBasis()?.snapshot ?? snapshot()} reviewRevision={reviewRevision()} annotations={annotations()} annotate={annotate} editAnnotation={editAnnotation} removeAnnotation={removeAnnotation} editor={editor()} />
       <box flexDirection="column" flexShrink={0} marginTop={1} paddingX={1} backgroundColor={colors().card}>
-        <text fg={colors().muted}><b>↑↓</b> Scrollen · <b>n/p</b> Aspekt · <b>Enter</b> Code · <b>e</b> Alles aufklappen · <b>Leertaste</b> Gelesen · <b>m</b> Module</text>
+        <text fg={colors().muted}><b>↑↓</b> Scrollen · <b>n/p</b> Aspekt · <b>Enter</b> Code · <b>e</b> Alles aufklappen · <b>Leertaste</b> Gelesen · <b>m</b> Module<Show when={!report()}> · <b>/</b> Datei suchen</Show></text>
         <text fg={colors().muted}><b>g</b> KI · <b>r</b> Aktualisieren · <b>d</b> Umfang · <b>b</b> Base · <b>s</b> Sortierung · <b>c</b> Kommentare · <b>Esc</b> Zurück</text>
         <Show when={props.panel}><text fg={colors().muted}>f Fullscreen / Seitenpanel</text></Show>
       </box>

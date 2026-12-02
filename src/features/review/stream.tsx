@@ -98,10 +98,14 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
   const [allExpanded, setAllExpanded] = createSignal(false)
   const [read, setRead] = createSignal<Record<string, boolean>>({})
   const [tailOpen, setTailOpen] = createSignal(false)
-  const [modulesOpen, setModulesOpen] = createSignal(true)
+  const [modulesOpen, setModulesOpen] = createSignal(false)
   const [moduleExpanded, setModuleExpanded] = createSignal<Record<string, boolean>>({})
   const [moduleFocus, setModuleFocus] = createSignal(false)
   const [moduleActive, setModuleActive] = createSignal(0)
+  const [searchError, setSearchError] = createSignal("")
+  let searching = false
+  let disposed = false
+  onCleanup(() => { disposed = true })
   const modules = createMemo(() => touchedModules(props.files))
   type ModuleRow = { kind: "module"; module: TouchedModule; depth: number } | { kind: "file"; file: FileDiff; depth: number }
   const moduleIsOpen = (module: TouchedModule) => moduleExpanded()[module.path] ?? module.children.length > 0
@@ -161,6 +165,14 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
     setExpanded({})
     if (props.report) setTailOpen(allExpanded())
   }
+  function scrollAfterLayout(id: string) {
+    pendingJump = renderer.requestAnimationFrame(() => {
+      pendingJump = renderer.requestAnimationFrame(() => {
+        pendingJump = undefined
+        scroll?.scrollChildIntoView(id)
+      })
+    })
+  }
   function jumpToFile(file: FileDiff) {
     cancelJump()
     setModuleFocus(false)
@@ -170,7 +182,7 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
       setActive(index)
       const hunks = allHunks().filter((hunk) => hunk.file === file.file)
       setExpanded((value) => ({ ...value, ...Object.fromEntries(hunks.map((hunk) => [codeKey(hunk), true])) }))
-      scroll?.scrollChildIntoView(hunks.some(visibleHunk) ? `review-hunk-${hunks.find(visibleHunk)!.id}` : `review-section-${index}`)
+      scrollAfterLayout(`review-section-${index}`)
       return
     }
     const index = steps().findIndex((step) => step.hunks.some((hunk) => hunk.file === file.file))
@@ -178,7 +190,7 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
       setActive(index)
       const hunks = steps()[index].hunks.filter((hunk) => hunk.file === file.file)
       setExpanded((value) => ({ ...value, ...Object.fromEntries(hunks.map((hunk) => [codeKey(hunk), true])) }))
-      scroll?.scrollChildIntoView(hunks.some(visibleHunk) ? `review-hunk-${hunks.find(visibleHunk)!.id}` : `review-section-${index}`)
+      scrollAfterLayout(hunks.some(visibleHunk) ? `review-hunk-${hunks.find(visibleHunk)!.id}` : `review-section-${index}`)
       return
     }
     const indexInTail = sorted().filter((item) => uncovered().some((hunk) => hunk.file === item.file) || item.more || !item.patch.trim())
@@ -188,12 +200,27 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
     const hunks = uncovered().filter((hunk) => hunk.file === file.file)
     setExpanded((value) => ({ ...value, ...Object.fromEntries(hunks.map((hunk) => [codeKey(hunk), true])) }))
     // The tail is created on demand; wait for its first layout before scrolling to it.
-    pendingJump = renderer.requestAnimationFrame(() => {
-      pendingJump = renderer.requestAnimationFrame(() => {
-        pendingJump = undefined
-        scroll?.scrollChildIntoView(`review-tail-file-${indexInTail}`)
+    scrollAfterLayout(`review-tail-file-${indexInTail}`)
+  }
+  async function searchFiles() {
+    if (searching || props.report || props.editor || !props.files.length) return
+    searching = true
+    setSearchError("")
+    const snapshot = props.snapshot, revision = props.reviewRevision
+    try {
+      const selected = await ctx.ui.dialog.select({
+        title: "Datei im Rohdiff suchen",
+        placeholder: "Dateiname oder Pfad",
+        options: sorted().map((file) => ({ title: displayText(file.file), value: file.file,
+          description: `+${file.additions}/−${file.deletions}` })),
+        search: (query, options) => options.filter((option) => option.title.toLowerCase().includes(query.toLowerCase())),
       })
-    })
+      if (disposed || props.report || props.editor || props.snapshot !== snapshot || props.reviewRevision !== revision || selected === undefined) return
+      const file = sorted().find((item) => item.file === selected)
+      if (file) jumpToFile(file)
+    } catch (cause) {
+      if (!disposed) setSearchError(displayText(cause instanceof Error ? cause.message : String(cause)).slice(0, 500))
+    } finally { searching = false }
   }
   function activateModuleRow(index: number) {
     const row = moduleRows()[index]
@@ -218,7 +245,7 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
     setTailOpen(false)
     cancelJump()
     setModuleExpanded({})
-    setModulesOpen(true)
+    setModulesOpen(false)
     setModuleFocus(false)
     setModuleActive(0)
     scroll?.scrollTo(0)
@@ -251,6 +278,7 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
     queueMicrotask(() => scroll?.scrollChildIntoView("review-comment-input"))
   })
   ctx.keymap.layer(() => ({ enabled: () => !props.editor, commands: [
+    { id: "guided-review.search-files", bind: "/", enabled: () => !props.report && props.files.length > 0, run: searchFiles },
     { id: "guided-review.modules", bind: "m", run: () => {
       if (!modules().length) return
       cancelJump()
@@ -272,11 +300,11 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
     <scrollbox ref={(value) => { scroll = value }} flexGrow={1} minHeight={0} scrollX={false}>
       <Show when={props.files.length > 0}>
         <box id="review-modules" flexDirection="column" backgroundColor={colors().card} border={["left"]}
-          borderColor={colors().accent} paddingX={2} marginBottom={1} flexShrink={0}>
+          borderColor={colors().border} paddingX={2} marginBottom={1} flexShrink={0}>
           <text id="review-modules-title" fg={colors().accent} attributes={TextAttributes.BOLD} onMouseDown={() => { setModulesOpen(!modulesOpen()); setModuleFocus(false) }}
-            content={`${modulesOpen() ? "▾" : "▸"} Touched Modules · ${fileCount(props.files.length)} · +${props.files.reduce((sum, file) => sum + file.additions, 0)}/−${props.files.reduce((sum, file) => sum + file.deletions, 0)}`} />
+            content={`${modulesOpen() ? "▾" : "▸"} Dateien nach Pfad · ${fileCount(props.files.length)} · +${props.files.reduce((sum, file) => sum + file.additions, 0)}/−${props.files.reduce((sum, file) => sum + file.deletions, 0)} · m`} />
           <Show when={modulesOpen()}>
-            <text fg={colors().muted}>{moduleFocus() ? "Modul-Navigation · ↑↓ wählen · Enter öffnen/springen · m zurück" : "Pfadgruppen · klicken oder m zur Navigation"}</text>
+            <Show when={moduleFocus()}><text fg={colors().muted}>↑↓ wählen · Enter öffnen/springen · m zurück</text></Show>
             <Index each={moduleRows()}>{(row, i) => (
               <text id={`review-module-row-${i}`} fg={moduleFocus() && moduleActive() === i ? colors().accent : colors().text}
                 onMouseDown={() => { setModuleActive(i); activateModuleRow(i) }}
@@ -286,9 +314,12 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
         </box>
       </Show>
       <Show when={props.report} fallback={
-        <box flexDirection="column" backgroundColor={colors().card} border={["left"]} borderColor={colors().accent} paddingX={2} marginBottom={1} flexShrink={0}>
-          <text fg={colors().accent} attributes={TextAttributes.BOLD}>Rohdiff</text>
-          <text fg={colors().muted}>g erstellt einen thematischen Walkthrough. Code direkt hier aufklappen.</text>
+        <box flexDirection="column" paddingX={1} marginBottom={1} flexShrink={0}>
+          <box flexDirection="row" gap={2} flexShrink={0}>
+            <text fg={colors().text} attributes={TextAttributes.BOLD}>Rohdiff</text>
+            <Show when={props.files.length > 0}><text fg={colors().accent} onMouseDown={() => void searchFiles()}>[/ Datei suchen]</text></Show>
+          </box>
+          <Show when={searchError()}><text fg={colors().error} content={searchError()} /></Show>
         </box>
       }>
         <box id="review-overview" flexDirection="column" flexShrink={0} marginBottom={1} paddingX={2}
