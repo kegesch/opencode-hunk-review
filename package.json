@@ -1,6 +1,6 @@
 {
   "name": "opencode-hunk-review",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Thematic, hunk-anchored code walkthroughs for the OpenCode V2 terminal UI",
   "license": "UNLICENSED",
   "author": "kegesch",

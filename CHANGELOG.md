@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.6 — 2026-12-02
+
+- feat: add touched modules overview
+
 ## 0.1.5 — 2026-12-01
 
 - Stop release automation from pinning the sandbox plugin install command or bumping the kit version; keep installation on `#main`.
