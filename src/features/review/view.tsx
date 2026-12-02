@@ -474,7 +474,7 @@ export function ReviewView(props: { panel?: PanelInput; close?: () => void }) {
       <Show when={!editorInStream() ? editor() : undefined} keyed>{(draft) => <CommentEditor {...draft} />}</Show>
       <ReviewStream files={reportBasis()?.files ?? files()} report={report()} sort={prefs.sort} snapshot={reportBasis()?.snapshot ?? snapshot()} reviewRevision={reviewRevision()} annotations={annotations()} annotate={annotate} editAnnotation={editAnnotation} removeAnnotation={removeAnnotation} editor={editor()} />
       <box flexDirection="column" flexShrink={0} marginTop={1} paddingX={1} backgroundColor={colors().card}>
-        <text fg={colors().muted}><b>↑↓</b> Scrollen · <b>n/p</b> Aspekt · <b>Enter</b> Code · <b>e</b> Alles aufklappen · <b>Leertaste</b> Gelesen</text>
+        <text fg={colors().muted}><b>↑↓</b> Scrollen · <b>n/p</b> Aspekt · <b>Enter</b> Code · <b>e</b> Alles aufklappen · <b>Leertaste</b> Gelesen · <b>m</b> Module</text>
         <text fg={colors().muted}><b>g</b> KI · <b>r</b> Aktualisieren · <b>d</b> Umfang · <b>b</b> Base · <b>s</b> Sortierung · <b>c</b> Kommentare · <b>Esc</b> Zurück</text>
         <Show when={props.panel}><text fg={colors().muted}>f Fullscreen / Seitenpanel</text></Show>
       </box>

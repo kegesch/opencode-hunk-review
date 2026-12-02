@@ -7,6 +7,7 @@ TUI-only Plugin für **OpenCode V2.4.1**. Ergänzt den eingebauten Diff-Viewer u
 ## Funktionen
 
 - Ein durchgängiger Lesestream: Erklärung und zugehörige Code-Stellen direkt untereinander, ohne getrennte Dateiauswahl.
+- Einklappbare Übersicht der berührten Pfadgruppen mit Dateianzahl und Änderungsumfang; Dateien führen direkt zu den Original-Diffs, auch ohne KI.
 - Thematische, dateiübergreifende Schritte: Verhalten, Datenfluss, Vertrag, Architekturentscheidung oder Randfall statt eine Summary pro Datei.
 - Code-Ausschnitte einzeln aufklappbar, echte Hunk-Anker und Fortschritt „Gelesen“ pro Schritt.
 - Hunks direkt inline mit mehrzeiligen Kommentaren annotieren, Kommentare sammeln, bearbeiten und nach Vorschau als eine Nachricht an den Agenten schicken: standardmäßig in die aktuelle Unterhaltung, optional in eine separate Review-Session.
@@ -89,6 +90,7 @@ OpenCode in einem Git-/VCS-Projekt starten und `/hunk` ausführen. Alternativ in
 | `e` | Alle Code-Stellen auf-/zuklappen |
 | `Space` | Aktiven Schritt als gelesen / ungelesen markieren |
 | `s` | Walkthrough-/Diff-Sortierung wechseln |
+| `m` | Modul-Navigation öffnen / verlassen: `↑` / `↓` wählen, `Enter` öffnet Gruppen bzw. springt zur Datei |
 | `g` | KI-Walkthrough generieren, nach Bestätigung |
 | `r` | Diffs aktualisieren; laufende Generierung abbrechen |
 | `d` | Diff-Umfang auswählen |
@@ -100,6 +102,12 @@ OpenCode in einem Git-/VCS-Projekt starten und `/hunk` ausführen. Alternativ in
 Mit Maus/Trackpad einfach durchscrollen. Auf **▸ Code** klicken, um genau diesen Ausschnitt direkt bei der Erklärung zu öffnen. Auf **[ ] Gelesen** klicken, um den Schritt abzuhaken. Alle Erklärungen bleiben sichtbar; keine Dateiauswahl oben mit separatem Diff unten.
 
 Eine Datei kann Code zu mehreren Aspekten beitragen; ein Aspekt kann Stellen aus mehreren Dateien verbinden. Tests gehören nach Möglichkeit direkt zum beschriebenen Verhalten. Jeder Hunk darf nur einem Schritt zugeordnet sein. **Weitere Änderungen** enthält ausgelassene, generierte, sensible und unvollständige Stellen – nichts wird durch die KI-Zusammenfassung versteckt.
+
+### Touched Modules
+
+Die Übersicht am Anfang des Lesestreams gruppiert die Dateien des angezeigten Diff-Stands nach Pfaden. Verzeichnis-Ketten ohne Verzweigung werden zusammengezogen; Unterordner mit mindestens zwei geänderten Dateien werden separat aufgeführt, einzelne Dateien bleiben bei der übergeordneten Gruppe. Root-Dateien stehen unter **Root**. Gruppen zählen ihre Unterordner mit. Auf die Überschrift oder Gruppe klicken zum Ein-/Ausklappen; eine Datei öffnet ihre Code-Stellen und springt zum ersten passenden Abschnitt. Im Walkthrough springt sie zum ersten passenden Schritt, andernfalls zu **Weitere Änderungen**. Alternativ `m` für die Tastaturnavigation drücken.
+
+Die Gruppen sind eine lokale Pfadheuristik, keine erkannten fachlichen Module oder Abhängigkeiten; unveränderte Abnehmer und ein tatsächlicher Blast Radius werden nicht ermittelt. Ein bestehender Walkthrough und seine Modulübersicht behalten ihren ursprünglichen Diff-Stand; die bestehende Warnung zeigt Änderungen auf Disk an.
 
 ### Kommentare sammeln und an den Agenten übergeben
 

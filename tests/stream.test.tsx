@@ -12,6 +12,91 @@ import type { SortMode } from "../src/features/review/ordering"
 import { ReviewStream } from "../src/features/review/stream"
 import { themeFixture } from "./theme-fixture"
 
+test("module navigation opens a file in the raw stream and an uncovered report file", async () => {
+  const commands = new Map<string, () => unknown>()
+  const ctx = { theme: themeFixture("dark"), keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+    for (const command of factory().commands) commands.set(command.id, command.run)
+  } } } as unknown as Context
+  const files: FileDiff[] = ["src/a.ts", "src/b.ts"].map((file) => ({ file,
+    patch: `@@ -1 +1 @@\n-old\n+${file}`, additions: 1, deletions: 1, status: "modified" }))
+  const hunks = indexHunks(files)
+  const [report, setReport] = createSignal<Report>()
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} report={report()} sort="path" snapshot="same" /></PluginContextProvider>
+  ), { width: 100, height: 40 })
+  try {
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("Touched Modules · 2 Dateien · +2/−2")
+    commands.get("guided-review.modules")?.()
+    commands.get("guided-review.expand")?.() // expand src
+    commands.get("guided-review.down")?.() // a.ts
+    commands.get("guided-review.expand")?.() // jump to raw file
+    await view.flush()
+    expect(view.renderer.root.findDescendantById(`review-diff-${hunks[0].id}`)).toBeDefined()
+    const section = view.renderer.root.findDescendantById("review-section-0") as BoxRenderable
+    expect(section.borderColor.equals(RGBA.fromHex(themeFixture("dark").text.action.primary.base))).toBe(true)
+
+    setReport({ overview: "Teilbericht", steps: [{ id: "one", title: "A", prose: "A", importance: "normal", observations: [], hunks: [hunks[0]] }] })
+    await view.flush()
+    commands.get("guided-review.modules")?.()
+    commands.get("guided-review.down")?.() // a.ts
+    commands.get("guided-review.down")?.() // b.ts
+    commands.get("guided-review.expand")?.() // jump to uncovered file
+    await view.flush()
+    expect(view.renderer.root.findDescendantById("review-tail-file-0")).toBeDefined()
+    expect(view.renderer.root.findDescendantById(`review-diff-${hunks[1].id}`)).toBeDefined()
+  } finally {
+    await view.dispose()
+  }
+})
+
+test("module navigation scrolls to uncovered files in a short viewport", async () => {
+  const commands = new Map<string, () => unknown>()
+  const ctx = { theme: themeFixture("dark"), keymap: { layer: (factory: () => { commands: { id: string; run: () => unknown }[] }) => {
+    for (const command of factory().commands) commands.set(command.id, command.run)
+  } } } as unknown as Context
+  const files: FileDiff[] = ["src/a.ts", "src/b.ts"].map((file) => ({ file,
+    patch: `@@ -1 +1 @@\n-old\n+${file}`, additions: 1, deletions: 1, status: "modified" }))
+  const report: Report = { overview: "Überblick", steps: [{ id: "one", title: "A", prose: "Text\n\n".repeat(12),
+    importance: "normal", observations: [], hunks: [indexHunks(files)[0]] }] }
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} report={report} sort="path" snapshot="same" /></PluginContextProvider>
+  ), { width: 80, height: 12 })
+  try {
+    await view.flush()
+    commands.get("guided-review.modules")?.()
+    commands.get("guided-review.expand")?.()
+    commands.get("guided-review.down")?.()
+    commands.get("guided-review.down")?.()
+    commands.get("guided-review.expand")?.()
+    await view.waitForFrame((frame) => frame.includes("+ src/b.ts"))
+    expect(view.captureCharFrame()).toContain("+ src/b.ts")
+  } finally {
+    await view.dispose()
+  }
+})
+
+test("module groups and file jumps also work with the mouse", async () => {
+  const ctx = { theme: themeFixture("dark"), keymap: { layer: () => {} } } as unknown as Context
+  const files: FileDiff[] = [{ file: "src/a.ts", patch: "@@ -1 +1 @@\n-old\n+new",
+    additions: 1, deletions: 1, status: "modified" }]
+  const view = await testRender(() => (
+    <PluginContextProvider value={ctx}><ReviewStream files={files} sort="path" snapshot="same" /></PluginContextProvider>
+  ), { width: 80, height: 25 })
+  try {
+    await view.flush()
+    const groupRow = view.captureCharFrame().split("\n").findIndex((line) => line.includes("▸ src/ · 1 Datei"))
+    expect(groupRow).toBeGreaterThanOrEqual(0)
+    await view.mockMouse.click(5, groupRow)
+    await view.waitForFrame((frame) => frame.includes("src/a.ts · +1/−1"))
+    const fileRow = view.captureCharFrame().split("\n").findIndex((line) => line.includes("src/a.ts · +1/−1"))
+    await view.mockMouse.click(7, fileRow)
+    await view.waitForFrame((frame) => frame.includes("+ new"))
+  } finally {
+    await view.dispose()
+  }
+})
+
 test("walkthrough Markdown renders lists, emphasis and inline code across live updates", async () => {
   const [theme, setTheme] = createSignal(themeFixture("dark"))
   const ctx = { get theme() { return theme() }, keymap: { layer: () => {} } } as unknown as Context

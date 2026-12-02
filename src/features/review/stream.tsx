@@ -1,7 +1,8 @@
 import { usePlugin } from "@opencode/plugin/tui"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { TextAttributes } from "@opentui/core"
-import { Index, Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
+import { useRenderer } from "@opentui/solid"
+import { Index, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { category, generatedFile, hunkChanges, indexHunks, sensitiveFile } from "../diff/model"
 import type { FileDiff, Hunk } from "../diff/model"
 import { sortFiles, sortSteps } from "./ordering"
@@ -15,10 +16,13 @@ import { annotationAnchor, sameEvidence } from "./annotations"
 import type { Annotation } from "./annotations"
 import { CommentEditor } from "./comment-editor"
 import type { CommentEditorProps } from "./comment-editor"
+import { touchedModules } from "./modules"
+import type { TouchedModule } from "./modules"
 
 const observationLabels: Record<Observation["kind"], string> = {
   decision: "Entscheidung", cost: "Aufwand", limitation: "Einschränkung", asymmetry: "Unterschied zwischen Pfaden", unproven: "Nicht belegt",
 }
+const fileCount = (count: number) => `${count} ${count === 1 ? "Datei" : "Dateien"}`
 
 type CommentActions = {
   annotations?: Annotation[]
@@ -42,7 +46,7 @@ function CodeExcerpt(props: { hunk: Hunk; open: boolean; toggle: () => void; gro
       || (props.editor && sameEvidence(props.editor.annotation.hunk, props.hunk))}>
     <box flexDirection="column" marginTop={1} flexShrink={0} backgroundColor={colors().background} paddingX={1}>
       <box flexDirection="row" flexShrink={0}>
-        <text fg={colors().accent} onMouseDown={props.toggle} flexGrow={1}
+        <text id={`review-hunk-${props.hunk.id}`} fg={colors().accent} onMouseDown={props.toggle} flexGrow={1}
           content={`${props.open ? "▾" : "▸"} Code · ${props.groupedByFile ? "" : `${displayText(props.hunk.file)} · `}${props.hunk.patch.startsWith("@@ ") ? `+${changes().additions}/−${changes().deletions}` : "Metadaten"}`} />
         <Show when={props.annotate}><text fg={colors().accent} onMouseDown={(event) => event.stopPropagation()}
           onMouseUp={(event) => { event.stopPropagation(); props.annotate?.(props.hunk) }}> [+ Kommentar] </text></Show>
@@ -81,12 +85,43 @@ function CodeExcerpt(props: { hunk: Hunk; open: boolean; toggle: () => void; gro
 export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: SortMode; snapshot: string; reviewRevision?: number } & CommentActions) {
   const ctx = usePlugin()
   const colors = () => reviewColors(ctx.theme)
+  const renderer = useRenderer()
   let scroll: ScrollBoxRenderable | undefined
+  let pendingJump: number | undefined
+  function cancelJump() {
+    if (pendingJump !== undefined) renderer.cancelAnimationFrame(pendingJump)
+    pendingJump = undefined
+  }
+  onCleanup(cancelJump)
   const [active, setActive] = createSignal(0)
   const [expanded, setExpanded] = createSignal<Record<string, boolean>>({})
   const [allExpanded, setAllExpanded] = createSignal(false)
   const [read, setRead] = createSignal<Record<string, boolean>>({})
   const [tailOpen, setTailOpen] = createSignal(false)
+  const [modulesOpen, setModulesOpen] = createSignal(true)
+  const [moduleExpanded, setModuleExpanded] = createSignal<Record<string, boolean>>({})
+  const [moduleFocus, setModuleFocus] = createSignal(false)
+  const [moduleActive, setModuleActive] = createSignal(0)
+  const modules = createMemo(() => touchedModules(props.files))
+  type ModuleRow = { kind: "module"; module: TouchedModule; depth: number } | { kind: "file"; file: FileDiff; depth: number }
+  const moduleIsOpen = (module: TouchedModule) => moduleExpanded()[module.path] ?? module.children.length > 0
+  const moduleRows = createMemo(() => {
+    const rows: ModuleRow[] = []
+    function append(module: TouchedModule, depth: number) {
+      rows.push({ kind: "module", module, depth })
+      if (!moduleIsOpen(module)) return
+      for (const child of module.children) append(child, depth + 1)
+      for (const file of module.files) rows.push({ kind: "file", file, depth: depth + 1 })
+    }
+    if (modulesOpen()) for (const module of modules()) append(module, 0)
+    return rows
+  })
+  function moduleRowLabel(row: ModuleRow): string {
+    const indent = "  ".repeat(row.depth)
+    if (row.kind === "file") return `${indent}  ${displayText(row.file.file)} · +${row.file.additions}/−${row.file.deletions}`
+    const module = row.module
+    return `${indent}${moduleIsOpen(module) ? "▾" : "▸"} ${displayText(module.path || "Root")}${module.path ? "/" : ""} · ${fileCount(module.count)} · +${module.additions}/−${module.deletions}`
+  }
   const allHunks = createMemo(() => indexHunks(props.files))
   const covered = createMemo(() => new Set(props.report?.steps.flatMap((step) => step.hunks.map((hunk) => hunk.id))))
   const uncovered = createMemo(() => allHunks().filter((hunk) => !covered().has(hunk.id)))
@@ -108,6 +143,7 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
   }
   function markRead(id: string) { setRead((value) => ({ ...value, [id]: !value[id] })) }
   function move(delta: number) {
+    cancelJump()
     const count = sectionCount()
     if (!count) return
     const next = (active() + delta + count) % count
@@ -125,6 +161,53 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
     setExpanded({})
     if (props.report) setTailOpen(allExpanded())
   }
+  function jumpToFile(file: FileDiff) {
+    cancelJump()
+    setModuleFocus(false)
+    if (!props.report) {
+      const index = sorted().findIndex((item) => item.file === file.file)
+      if (index < 0) return
+      setActive(index)
+      const hunks = allHunks().filter((hunk) => hunk.file === file.file)
+      setExpanded((value) => ({ ...value, ...Object.fromEntries(hunks.map((hunk) => [codeKey(hunk), true])) }))
+      scroll?.scrollChildIntoView(hunks.some(visibleHunk) ? `review-hunk-${hunks.find(visibleHunk)!.id}` : `review-section-${index}`)
+      return
+    }
+    const index = steps().findIndex((step) => step.hunks.some((hunk) => hunk.file === file.file))
+    if (index >= 0) {
+      setActive(index)
+      const hunks = steps()[index].hunks.filter((hunk) => hunk.file === file.file)
+      setExpanded((value) => ({ ...value, ...Object.fromEntries(hunks.map((hunk) => [codeKey(hunk), true])) }))
+      scroll?.scrollChildIntoView(hunks.some(visibleHunk) ? `review-hunk-${hunks.find(visibleHunk)!.id}` : `review-section-${index}`)
+      return
+    }
+    const indexInTail = sorted().filter((item) => uncovered().some((hunk) => hunk.file === item.file) || item.more || !item.patch.trim())
+      .findIndex((item) => item.file === file.file)
+    if (indexInTail < 0) return
+    setTailOpen(true)
+    const hunks = uncovered().filter((hunk) => hunk.file === file.file)
+    setExpanded((value) => ({ ...value, ...Object.fromEntries(hunks.map((hunk) => [codeKey(hunk), true])) }))
+    // The tail is created on demand; wait for its first layout before scrolling to it.
+    pendingJump = renderer.requestAnimationFrame(() => {
+      pendingJump = renderer.requestAnimationFrame(() => {
+        pendingJump = undefined
+        scroll?.scrollChildIntoView(`review-tail-file-${indexInTail}`)
+      })
+    })
+  }
+  function activateModuleRow(index: number) {
+    const row = moduleRows()[index]
+    if (!row) return
+    if (row.kind === "file") jumpToFile(row.file)
+    else setModuleExpanded((value) => ({ ...value, [row.module.path]: !moduleIsOpen(row.module) }))
+  }
+  function moveModule(delta: number) {
+    const count = moduleRows().length
+    if (!count) return
+    const next = (Math.min(moduleActive(), count - 1) + delta + count) % count
+    setModuleActive(next)
+    scroll?.scrollChildIntoView(`review-module-row-${next}`)
+  }
   createEffect(() => {
     props.snapshot
     props.reviewRevision
@@ -133,7 +216,18 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
     setAllExpanded(false)
     setRead({})
     setTailOpen(false)
+    cancelJump()
+    setModuleExpanded({})
+    setModulesOpen(true)
+    setModuleFocus(false)
+    setModuleActive(0)
     scroll?.scrollTo(0)
+  })
+  createEffect(() => {
+    // An in-flight jump must not target an index from an older partial report or sort.
+    props.report
+    props.sort
+    cancelJump()
   })
   let previousSteps: WalkthroughStep[] = []
   let previousSort = props.sort
@@ -157,19 +251,40 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
     queueMicrotask(() => scroll?.scrollChildIntoView("review-comment-input"))
   })
   ctx.keymap.layer(() => ({ enabled: () => !props.editor, commands: [
-    { id: "guided-review.next", bind: "n", run: () => move(1) },
-    { id: "guided-review.previous", bind: "p", run: () => move(-1) },
-    { id: "guided-review.expand", bind: "enter", run: toggleCurrentCode },
-    { id: "guided-review.expand-all", bind: "e", run: toggleAllCode },
-    { id: "guided-review.read", bind: "space", run: () => { const step = steps()[active()]; if (step) markRead(readKey(step)) } },
-    { id: "guided-review.down", bind: "down", run: () => scroll?.scrollBy(3) },
-    { id: "guided-review.up", bind: "up", run: () => scroll?.scrollBy(-3) },
-    { id: "guided-review.page-down", bind: "pagedown", run: () => scroll?.scrollBy(1, "viewport") },
-    { id: "guided-review.page-up", bind: "pageup", run: () => scroll?.scrollBy(-1, "viewport") },
+    { id: "guided-review.modules", bind: "m", run: () => {
+      if (!modules().length) return
+      cancelJump()
+      if (!moduleFocus()) { setModulesOpen(true); setModuleActive(0); scroll?.scrollChildIntoView("review-modules-title") }
+      setModuleFocus(!moduleFocus())
+    } },
+    { id: "guided-review.next", bind: "n", run: () => { if (!moduleFocus()) move(1) } },
+    { id: "guided-review.previous", bind: "p", run: () => { if (!moduleFocus()) move(-1) } },
+    { id: "guided-review.expand", bind: "enter", run: () => moduleFocus() ? activateModuleRow(Math.min(moduleActive(), moduleRows().length - 1)) : toggleCurrentCode() },
+    { id: "guided-review.expand-all", bind: "e", run: () => { if (!moduleFocus()) toggleAllCode() } },
+    { id: "guided-review.read", bind: "space", run: () => { if (!moduleFocus()) { const step = steps()[active()]; if (step) markRead(readKey(step)) } } },
+    { id: "guided-review.down", bind: "down", run: () => { cancelJump(); moduleFocus() ? moveModule(1) : scroll?.scrollBy(3) } },
+    { id: "guided-review.up", bind: "up", run: () => { cancelJump(); moduleFocus() ? moveModule(-1) : scroll?.scrollBy(-3) } },
+    { id: "guided-review.page-down", bind: "pagedown", run: () => { cancelJump(); scroll?.scrollBy(1, "viewport") } },
+    { id: "guided-review.page-up", bind: "pageup", run: () => { cancelJump(); scroll?.scrollBy(-1, "viewport") } },
   ] }))
 
   return (
     <scrollbox ref={(value) => { scroll = value }} flexGrow={1} minHeight={0} scrollX={false}>
+      <Show when={props.files.length > 0}>
+        <box id="review-modules" flexDirection="column" backgroundColor={colors().card} border={["left"]}
+          borderColor={colors().accent} paddingX={2} marginBottom={1} flexShrink={0}>
+          <text id="review-modules-title" fg={colors().accent} attributes={TextAttributes.BOLD} onMouseDown={() => { setModulesOpen(!modulesOpen()); setModuleFocus(false) }}
+            content={`${modulesOpen() ? "▾" : "▸"} Touched Modules · ${fileCount(props.files.length)} · +${props.files.reduce((sum, file) => sum + file.additions, 0)}/−${props.files.reduce((sum, file) => sum + file.deletions, 0)}`} />
+          <Show when={modulesOpen()}>
+            <text fg={colors().muted}>{moduleFocus() ? "Modul-Navigation · ↑↓ wählen · Enter öffnen/springen · m zurück" : "Pfadgruppen · klicken oder m zur Navigation"}</text>
+            <Index each={moduleRows()}>{(row, i) => (
+              <text id={`review-module-row-${i}`} fg={moduleFocus() && moduleActive() === i ? colors().accent : colors().text}
+                onMouseDown={() => { setModuleActive(i); activateModuleRow(i) }}
+                content={`${moduleFocus() && moduleActive() === i ? "›" : " "}${moduleRowLabel(row())}`} />
+            )}</Index>
+          </Show>
+        </box>
+      </Show>
       <Show when={props.report} fallback={
         <box flexDirection="column" backgroundColor={colors().card} border={["left"]} borderColor={colors().accent} paddingX={2} marginBottom={1} flexShrink={0}>
           <text fg={colors().accent} attributes={TextAttributes.BOLD}>Rohdiff</text>
@@ -227,8 +342,8 @@ export function ReviewStream(props: { files: FileDiff[]; report?: Report; sort: 
             content={`${tailOpen() ? "▾" : "▸"} Weitere Änderungen · ${uncovered().length} nicht erklärte Code-Stellen`} />
           <text fg={colors().muted}>Mechanische, ausgeschlossene oder von der KI ausgelassene Änderungen. Sie bleiben hier zugänglich.</text>
           <Show when={tailOpen()}>
-            <Index each={sorted().filter((file) => uncovered().some((hunk) => hunk.file === file.file) || file.more || !file.patch.trim())}>{(file) => (
-              <box flexDirection="column" marginTop={1} flexShrink={0}>
+            <Index each={sorted().filter((file) => uncovered().some((hunk) => hunk.file === file.file) || file.more || !file.patch.trim())}>{(file, i) => (
+              <box id={`review-tail-file-${i}`} flexDirection="column" marginTop={1} flexShrink={0}>
                 <text fg={colors().text} attributes={TextAttributes.BOLD} content={`${displayText(file().file)}${file().status === "added" ? " · Neu" : file().status === "deleted" ? " · Gelöscht" : ""}`} />
                 <Show when={file().more}><text fg={colors().warning}>Unvollständiger Datei-Diff: vollständige Abdeckung ist nicht feststellbar.</text></Show>
                 <Show when={!allHunks().some((hunk) => hunk.file === file().file && visibleHunk(hunk))}><text fg={colors().muted}>Kein darstellbarer Text-Diff vorhanden.</text></Show>

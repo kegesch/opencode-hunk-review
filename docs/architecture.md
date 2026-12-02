@@ -18,6 +18,7 @@ src/
     review/
       view.tsx                  # User actions, diff selection and cancellable view lifecycle
       stream.tsx                # Reading/navigation/expanded-code state and cards
+      modules.ts                # Diff-only compact path grouping and aggregate counts
       ordering.ts               # Raw-file and thematic-step ordering
       annotations.ts            # Original-evidence annotations, validated line ranges and feedback message
       feedback.ts               # Queued chat handoff and persistent, tool-denied review sessions

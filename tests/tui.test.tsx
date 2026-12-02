@@ -179,6 +179,10 @@ test("TUI renders diffs, navigates, sorts and generates a validated walkthrough"
     await commands.get("guided-review.refresh")?.()
     await view.waitForFrame((frame) => frame.includes("älteren Diff-Stand · g neu generieren"))
     expect(view.captureCharFrame()).toContain("Schritt 1/2 · Authentifizierung und Vertrag")
+    commands.get("guided-review.modules")?.()
+    await view.flush()
+    expect(view.captureCharFrame()).toContain("Touched Modules · 3 Dateien")
+    commands.get("guided-review.modules")?.()
 
     currentSource = source
     await commands.get("guided-review.refresh")?.()
